@@ -1,0 +1,117 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --radius: 0.625rem;
+  }
+}
+
+/* ---------- Wisp: типографика ---------- */
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.015em;
+  }
+  ::selection {
+    background: #d4f58a;
+    color: #111310;
+  }
+}
+
+.font-display {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.05em;
+}
+
+/* ---------- Wisp: анимации ---------- */
+@keyframes wisp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes wisp-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes wisp-toast {
+  from {
+    transform: translateY(-12px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes wisp-pop {
+  from {
+    transform: scale(0.95);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes wisp-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.wisp-spin {
+  animation: wisp-spin 1.1s linear infinite;
+}
+.wisp-ring {
+  animation: wisp-ring 1.6s ease-out infinite;
+}
+.wisp-toast {
+  animation: wisp-toast 0.25s ease-out;
+}
+.wisp-pop {
+  animation: wisp-pop 0.25s ease-out;
+}
+.wisp-fade {
+  animation: wisp-fade 0.22s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wisp-spin,
+  .wisp-ring,
+  .wisp-toast,
+  .wisp-pop,
+  .wisp-fade {
+    animation: none;
+  }
+}
+
+/* тонкий скроллбар в списках */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
