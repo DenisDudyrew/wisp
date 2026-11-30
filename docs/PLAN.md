@@ -1,10 +1,15 @@
 # Wisp — роадмап
 
+## Платформы
+- **MVP: Android + macOS (Apple Silicon)**
+- Далёкие планы: iOS, Windows
+
 ## Этап 0. Фундамент (1–2 недели)
-- [ ] Выбор платформы MVP: iOS (SwiftUI + NetworkExtension) — рекомендуется
-- [ ] Интеграция sing-box core (Go mobile / FFI)
-- [ ] Парсер конфигов: subscription links, vless://, vmess://, trojan://, ss://, QR
-- [ ] Локальное хранилище конфигов (Keychain/безопасное хранилище)
+- [ ] Android: Kotlin + Jetpack Compose, VpnService
+- [ ] macOS: SwiftUI + NetworkExtension (пакет для Apple Silicon, notarization)
+- [ ] Интеграция sing-box core: gomobile (Android), XCFramework/FFI (macOS)
+- [ ] Парсер конфигов: subscription links, vless://, vmess://, trojan://, ss://, hysteria2://, QR
+- [ ] Локальное хранилище конфигов (EncryptedSharedPreferences / Keychain)
 
 ## Этап 1. MVP подключения (2–3 недели)
 - [ ] Ручной выбор конфига + подключение (tun-режим)
@@ -20,16 +25,20 @@
 
 ## Этап 3. Zoomer UX (параллельно с этапом 2)
 - [ ] Дизайн-система: dark neon / glassmorphism, одна главная кнопка
-- [ ] Микроанимации подключения, haptics
+- [ ] Микроанимации подключения, haptics (Android)
 - [ ] Onboarding в 3 свайпа
-- [ ] Виджеты + Live Activity
+- [ ] Android: виджет + Quick Settings tile; macOS: menu bar app
 
 ## Этап 4. Полировка
 - [ ] Split tunneling (по приложениям/доменам)
 - [ ] Per-app rules, кастомные маршруты
-- [ ] TestFlight beta, сбор фидбека
-- [ ] Android-версия (Kotlin) или кроссплатформа — решить по фидбеку
+- [ ] Beta (Google Play closed track / прямая раздача dmg), сбор фидбека
+
+## Далёкие планы
+- iOS (SwiftUI + NetworkExtension)
+- Windows
+- Своя подписка/серверы, монетизация
 
 ## Открытые вопросы
 - Монетизация: бесплатно + свои конфиги / своя подписка позже?
-- Нужен ли macOS/десктоп?
+- Единый код для SmartEngine на Rust/Go с биндингами на обе платформы?
