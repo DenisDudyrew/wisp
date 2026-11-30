@@ -1,22 +1,20 @@
-# OS
+# Rust
+core/target/
+
+# Go / vendored sing-box
+vendor/sing-box/
+
+# Собранные бинарники (пересобираются скриптами)
+macos/Frameworks/libwisp_core.a
+macos/Frameworks/Libbox.xcframework/
+macos/Frameworks/wisp_coreFFI/wisp_coreFFI.h
+macos/Frameworks/wisp_coreFFI/module.modulemap
+macos/Generated/
+
+# XcodeGen генерирует проект из project.yml
+macos/Wisp.xcodeproj/
+
+# macOS
 .DS_Store
-Thumbs.db
-
-# Editors
-.idea/
-.vscode/
-*.swp
-
-# Secrets / configs
-*.mobileprovision
-*.p12
-.env
-secrets/
-
-# Build
-build/
-dist/
-derived/
+xcuserdata/
 DerivedData/
-node_modules/
-*.log

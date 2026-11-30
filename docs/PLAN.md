@@ -1,5 +1,7 @@
 # Wisp — роадмап
 
+> Текущий статус macOS-реализации и результаты проверок: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
 ## Платформы
 - **MVP: Android + macOS (Apple Silicon)**
 - Далёкие планы: iOS, Windows

@@ -1,0 +1,74 @@
+name: Wisp
+options:
+  bundleIdPrefix: com.denisdudyrew.wisp
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    GENERATE_INFOPLIST_FILE: NO
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.1.0
+    DEVELOPMENT_TEAM: ""   # <- заполнить свой Team ID (Apple Developer)
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  Wisp:
+    type: application
+    platform: macOS
+    sources:
+      - path: Wisp
+      - path: Shared
+      - path: Generated
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.app
+        INFOPLIST_FILE: Wisp/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Wisp/Wisp.entitlements
+        LIBRARY_SEARCH_PATHS: $(inherited) "$(SRCROOT)/Frameworks"
+        OTHER_LDFLAGS: $(inherited) -lwisp_core -lSystem -lc -lm
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Frameworks"
+    entitlements:
+      path: Wisp/Wisp.entitlements
+    dependencies:
+      - target: WispTunnel
+        embed: true
+        codeSign: true
+
+  WispTunnel:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: WispTunnel
+      - path: Shared
+      - path: Generated
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.app.tunnel
+        INFOPLIST_FILE: WispTunnel/Info.plist
+        CODE_SIGN_ENTITLEMENTS: WispTunnel/WispTunnel.entitlements
+        LIBRARY_SEARCH_PATHS: $(inherited) "$(SRCROOT)/Frameworks"
+        OTHER_LDFLAGS: $(inherited) -lwisp_core -lSystem -lc -lm
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Frameworks"
+    entitlements:
+      path: WispTunnel/WispTunnel.entitlements
+    dependencies:
+      - framework: Frameworks/Libbox.xcframework
+        embed: true
+
+schemes:
+  Wisp:
+    build:
+      targets:
+        Wisp: all
+        WispTunnel: all
+    run:
+      config: Debug
+    archive:
+      config: Release

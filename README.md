@@ -24,7 +24,11 @@ VPN-клиент нового поколения: импортируешь ко�
 
 ## Структура репозитория
 
+- `core/` — общее Rust-ядро: парсинг профилей, конфиги sing-box, Smart Engine.
+- `macos/` — нативный macOS клиент на SwiftUI и NetworkExtension.
+- `scripts/` и `.github/workflows/` — сборка ядра, libbox и DMG.
 - `design-prototype/` — кликабельный дизайн-прототип v0.2 (React + Vite + Tailwind, `npm i && npm run dev`)
 - `docs/PLAN.md` — роадмап и этапы
 - `docs/ARCHITECTURE.md` — архитектура и стек
 - `docs/UX.md` — дизайн-система Lime и UX-принципы
+- `docs/IMPLEMENTATION_STATUS.md` — выполненные macOS части, ограничения и результаты тестирования

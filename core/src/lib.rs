@@ -1,0 +1,126 @@
+mod error;
+mod model;
+mod parse;
+mod singbox;
+mod subscription;
+
+pub use error::WispError;
+pub use model::Config;
+pub use parse::parse_uri;
+pub use subscription::parse_subscription;
+
+uniffi::setup_scaffolding!();
+
+/// Flat, Swift-friendly view of a parsed config.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ConfigInfo {
+    pub id: String,
+    pub name: String,
+    pub protocol: String,
+    pub server: String,
+    pub port: u16,
+    pub raw_uri: String,
+    /// sing-box outbound JSON for this config.
+    pub singbox_outbound: String,
+}
+
+fn to_info(cfg: &Config) -> Result<ConfigInfo, WispError> {
+    let outbound = serde_json::to_string(&singbox::outbound_json(cfg))
+        .map_err(|e| WispError::InvalidUri(e.to_string()))?;
+    Ok(ConfigInfo {
+        id: cfg.id(),
+        name: cfg.display_name(),
+        protocol: cfg.protocol().label().to_string(),
+        server: cfg.server.clone(),
+        port: cfg.port,
+        raw_uri: cfg.raw_uri.clone(),
+        singbox_outbound: outbound,
+    })
+}
+
+/// Parse a single share link (vless:// vmess:// trojan:// ss:// hysteria2:// tuic://).
+#[uniffi::export]
+pub fn parse_config(input: &str) -> Result<ConfigInfo, WispError> {
+    let cfg = parse_uri(input)?;
+    to_info(&cfg)
+}
+
+/// Parse subscription content (plain list or base64 blob) into configs.
+#[uniffi::export]
+pub fn parse_subscription_content(content: &str) -> Result<Vec<ConfigInfo>, WispError> {
+    let cfgs = parse_subscription(content)?;
+    cfgs.iter().map(to_info).collect()
+}
+
+/// Minimal full sing-box config (tun in, this config out) as JSON.
+/// The packet-tunnel extension feeds this string to libbox.
+#[uniffi::export]
+pub fn singbox_full_config(raw_uri: &str, tun_name: &str) -> Result<String, WispError> {
+    let cfg = parse_uri(raw_uri)?;
+    serde_json::to_string(&singbox::full_config_json(&cfg, tun_name))
+        .map_err(|e| WispError::InvalidUri(e.to_string()))
+}
+
+/// A full tunnel config that probes all supplied nodes and switches between
+/// them automatically. `mode` accepts `auto`, `speed`, `stability`, or `manual`.
+#[uniffi::export]
+pub fn singbox_smart_config(
+    raw_uris: Vec<String>,
+    selected_raw_uri: String,
+    mode: String,
+    direct_domains: Vec<String>,
+    proxy_domains: Vec<String>,
+    tun_name: String,
+) -> Result<String, WispError> {
+    if raw_uris.is_empty() {
+        return Err(WispError::InvalidUri("no proxy profiles".into()));
+    }
+    let parsed = raw_uris
+        .iter()
+        .map(|raw| parse_uri(raw))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut seen = std::collections::HashSet::new();
+    let configs = parsed
+        .into_iter()
+        .filter(|cfg| seen.insert(cfg.raw_uri.clone()))
+        .collect::<Vec<_>>();
+    let direct_domains = normalize_route_domains(direct_domains)?;
+    let proxy_domains = normalize_route_domains(proxy_domains)?;
+    serde_json::to_string(&singbox::smart_config_json(
+        &configs,
+        Some(&selected_raw_uri),
+        &mode,
+        &direct_domains,
+        &proxy_domains,
+        &tun_name,
+    ))
+    .map_err(|e| WispError::InvalidUri(e.to_string()))
+}
+
+fn normalize_route_domains(domains: Vec<String>) -> Result<Vec<String>, WispError> {
+    domains
+        .into_iter()
+        .map(|domain| domain.trim().trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase())
+        .filter(|domain| !domain.is_empty())
+        .map(|domain| {
+            let valid = domain.len() <= 253
+                && domain.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && label.as_bytes()[0].is_ascii_alphanumeric()
+                        && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
+                        && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                });
+            if valid {
+                Ok(domain)
+            } else {
+                Err(WispError::InvalidUri("invalid domain route".into()))
+            }
+        })
+        .collect()
+}
+
+#[uniffi::export]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}

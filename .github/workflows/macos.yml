@@ -1,0 +1,99 @@
+name: macOS Build
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'core/**'
+      - 'macos/**'
+      - 'scripts/**'
+      - '.github/workflows/macos.yml'
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'macos/**'
+      - 'scripts/**'
+  workflow_dispatch:
+
+env:
+  SINGBOX_VERSION: v1.14.6
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: false
+
+      - name: Go module cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/go/bin
+          key: ${{ runner.os }}-gomod-${{ env.SINGBOX_VERSION }}-${{ hashFiles('scripts/build-libbox.sh') }}
+
+      - name: Test wisp-core
+        run: cargo test --manifest-path core/Cargo.toml --locked
+
+      - name: Install uniffi-bindgen
+        run: cargo install uniffi --version 0.33.0 --locked --features cli
+
+      - name: Build wisp-core (Rust → staticlib + Swift bindings)
+        run: scripts/build-core.sh
+
+      - name: Build Libbox.xcframework (sing-box ${{ env.SINGBOX_VERSION }})
+        run: scripts/build-libbox.sh
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: cd macos && xcodegen
+
+      - name: xcodebuild (unsigned)
+        run: |
+          cd macos
+          xcodebuild -project Wisp.xcodeproj -scheme Wisp \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package dmg
+        run: |
+          mkdir -p dist
+          cp -R "macos/build/Build/Products/Release/Wisp.app" dist/
+          hdiutil create -volname Wisp -srcfolder dist/Wisp.app \
+            -ov -format UDZO dist/Wisp.dmg
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wisp-macOS-arm64
+          path: dist/Wisp.dmg
+          retention-days: 14
