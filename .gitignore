@@ -1,0 +1,22 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Secrets / configs
+*.mobileprovision
+*.p12
+.env
+secrets/
+
+# Build
+build/
+dist/
+derived/
+DerivedData/
+node_modules/
+*.log
