@@ -88,9 +88,10 @@ jobs:
 
       - name: Package dmg
         run: |
-          mkdir -p dist
-          cp -R "macos/build/Build/Products/Release/Wisp.app" dist/
-          hdiutil create -volname Wisp -srcfolder dist/Wisp.app \
+          mkdir -p dmg-root dist
+          cp -R "macos/build/Build/Products/Release/Wisp.app" dmg-root/
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname Wisp -srcfolder dmg-root \
             -ov -format UDZO dist/Wisp.dmg
 
       - name: Upload artifact
@@ -118,6 +119,7 @@ jobs:
         run: |
           tag="macos-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" Wisp.dmg \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Wisp macOS build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
             --target "$GITHUB_SHA" \
             --notes "Automated unsigned macOS arm64 build from commit ${GITHUB_SHA}."
