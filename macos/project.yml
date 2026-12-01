@@ -29,7 +29,7 @@ targets:
         INFOPLIST_FILE: Wisp/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Wisp/Wisp.entitlements
         LIBRARY_SEARCH_PATHS: $(inherited) "$(SRCROOT)/Frameworks"
-        OTHER_LDFLAGS: $(inherited) -lwisp_core -lSystem -lc -lm
+        OTHER_LDFLAGS: $(inherited) -lwisp_core -lSystem -lc -lm -lresolv
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks
         SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Frameworks"
     entitlements:
@@ -53,7 +53,7 @@ targets:
         INFOPLIST_FILE: WispTunnel/Info.plist
         CODE_SIGN_ENTITLEMENTS: WispTunnel/WispTunnel.entitlements
         LIBRARY_SEARCH_PATHS: $(inherited) "$(SRCROOT)/Frameworks"
-        OTHER_LDFLAGS: $(inherited) -lwisp_core -lSystem -lc -lm
+        OTHER_LDFLAGS: $(inherited) -lwisp_core -lSystem -lc -lm -lresolv
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks
         SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Frameworks"
     entitlements:

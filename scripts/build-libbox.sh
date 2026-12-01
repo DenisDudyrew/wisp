@@ -10,6 +10,7 @@ SRC="$WORK/sing-box"
 OUT="$ROOT/macos/Frameworks"
 
 export PATH="$HOME/go/bin:/opt/homebrew/bin:$PATH"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 
 if [ ! -d "$SRC/.git" ]; then
     echo "==> cloning sing-box $SINGBOX_VERSION"
