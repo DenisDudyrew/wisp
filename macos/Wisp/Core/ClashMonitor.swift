@@ -1,6 +1,6 @@
 import Foundation
 
-/// Живые метрики из Clash API sing-box внутри Network Extension
+/// Живые метрики из Clash API sing-box, запущенного privileged helper'ом
 /// (127.0.0.1:19090, без авторизации). WebSocket /traffic даёт байты/сек,
 /// /proxies — задержку активного outbound.
 @MainActor

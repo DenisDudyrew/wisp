@@ -1,6 +1,11 @@
 #!/bin/bash
 # Build Libbox.xcframework (sing-box core) for macOS arm64 via gomobile.
 # Output: vendor/libbox/Libbox.xcframework
+#
+# LEGACY: macOS-клиент больше не использует libbox — после отказа от
+# NetworkExtension туннель поднимает sing-box CLI через privileged helper
+# (см. scripts/build-singbox.sh). Скрипт оставлен как основа для Android
+# gomobile-сборки (.aar).
 set -euo pipefail
 
 SINGBOX_VERSION="${SINGBOX_VERSION:-v1.14.6}"

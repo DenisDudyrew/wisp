@@ -1,12 +1,15 @@
 import Foundation
 
-/// Общие константы app <-> NetworkExtension.
+/// Общие константы приложения.
+///
+/// Раньше здесь жили App Group и Keychain access group для связки
+/// app ↔ NetworkExtension. После перехода на privileged helper
+/// (launchd daemon + sing-box CLI) расширения больше нет: приложение
+/// одно, общие контейнеры не нужны — defaults стандартные, конфиг
+/// helper'у передаётся целиком по XPC.
 enum SharedConfig {
-    static let appGroup = "group.com.denisdudyrew.wisp"
-    static let tunnelBundleId = "com.denisdudyrew.wisp.app.tunnel"
-
-    /// Keychain access group для конфигов (секреты: пароли, uuid в raw URI).
-    static let keychainGroup = "com.denisdudyrew.wisp.shared"
+    /// Имя launchd-plist'а helper'а в Contents/Library/LaunchDaemons.
+    static let daemonPlistName = "com.denisdudyrew.wisp.helper.plist"
 
     enum DefaultsKey {
         static let selectedConfigId = "selectedConfigId"
@@ -17,12 +20,6 @@ enum SharedConfig {
     }
 
     static var sharedDefaults: UserDefaults {
-        UserDefaults(suiteName: appGroup)!
-    }
-
-    static var sharedContainerURL: URL {
-        FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroup
-        )!
+        .standard
     }
 }

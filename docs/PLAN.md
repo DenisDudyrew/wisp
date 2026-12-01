@@ -8,8 +8,8 @@
 
 ## Этап 0. Фундамент (1–2 недели)
 - [ ] Android: Kotlin + Jetpack Compose, VpnService
-- [ ] macOS: SwiftUI + NetworkExtension (пакет для Apple Silicon, notarization)
-- [ ] Интеграция sing-box core: gomobile (Android), XCFramework/FFI (macOS)
+- [ ] macOS: SwiftUI + privileged helper (sing-box CLI, TUN) — раздача DMG без Apple Developer Program
+- [ ] Интеграция sing-box core: gomobile (Android), CLI через launchd daemon (macOS)
 - [ ] Парсер конфигов: subscription links, vless://, vmess://, trojan://, ss://, hysteria2://, QR
 - [ ] Локальное хранилище конфигов (EncryptedSharedPreferences / Keychain)
 

@@ -26,7 +26,9 @@ VPN-клиент нового поколения: импортируешь ко�
 
 1. Скачай DMG из [GitHub релизов](../../releases) и перетащи Wisp в «Программы».
 2. При первом запуске Gatekeeper предупредит о неподписанном приложении: **правый клик по Wisp.app → «Открыть»** и подтверди запуск. Либо в терминале: `xattr -cr /Applications/Wisp.app`.
-3. Почему так: проект опенсорс и распространяется вне App Store; сборка подписана ad-hoc в CI, notarization не используется — macOS считает приложение «от неустановленного разработчика», но это безопасно обходится шагом выше.
+3. При первом подключении macOS один раз попросит разрешить фоновый компонент Wisp: **Системные настройки → Основные → «Объекты входа и расширения» → Wisp**. Включи и нажми «Подключить» ещё раз — дальше всё работает без вопросов.
+
+**Почему фоновый компонент, а не «VPN» в настройках системы.** Туннель поднимает sing-box, запущенный от root небольшим launchd-helper'ом (тот же подход, что у Clash Verge и v2rayN на macOS). Альтернатива — NetworkExtension — требует платный Apple Developer Program ($99/год): entitlement `packet-tunnel-provider` выдаётся только через provisioning profile, который бесплатный аккаунт получить не может. Wisp опенсорсный и раздаётся ad-hoc через GitHub, поэтому выбран путь без платного аккаунта.
 
 ## Тестовые сборки Android и Windows
 
@@ -37,10 +39,10 @@ VPN-клиент нового поколения: импортируешь ко�
 ## Структура репозитория
 
 - `core/` — общее Rust-ядро: парсинг профилей, конфиги sing-box, Smart Engine.
-- `macos/` — нативный macOS клиент на SwiftUI и NetworkExtension.
+- `macos/` — нативный macOS клиент: SwiftUI-приложение + privileged helper (launchd daemon, запускает sing-box CLI с TUN).
 - `android/` — Android клиент на Kotlin/Compose.
 - `windows/` — Windows x64 клиент на WPF, Rust helper и sing-box.
-- `scripts/` и `.github/workflows/` — сборка ядра, libbox и DMG.
+- `scripts/` и `.github/workflows/` — сборка ядра, sing-box CLI и DMG.
 - `design-prototype/` — кликабельный дизайн-прототип v0.2 (React + Vite + Tailwind, `npm i && npm run dev`)
 - `docs/PLAN.md` — роадмап и этапы
 - `docs/ARCHITECTURE.md` — архитектура и стек

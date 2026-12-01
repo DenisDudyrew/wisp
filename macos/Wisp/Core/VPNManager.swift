@@ -1,7 +1,14 @@
 import Foundation
-import NetworkExtension
 
-/// Управление NETunnelProviderManager: регистрация, запуск/остановка, статус.
+/// Управление VPN-туннелем через privileged helper (launchd daemon + sing-box CLI).
+///
+/// NetworkExtension осознанно не используется: entitlement packet-tunnel-provider
+/// требует платный Apple Developer Program и provisioning profile, что несовместимо
+/// с опенсорс-раздачей ad-hoc DMG. Вместо этого — подход Clash Verge / v2rayN:
+/// root-daemon запускает sing-box, который сам поднимает utun и маршруты (auto_route).
+///
+/// Публичный API (state / connectedAt / connect / disconnect / toggle) не изменился
+/// относительно NE-версии — UI не тронут.
 @MainActor
 final class VPNManager: ObservableObject {
     enum State: Equatable {
@@ -21,55 +28,27 @@ final class VPNManager: ObservableObject {
     }
     @Published private(set) var connectedAt: Date?
 
-    private var manager: NETunnelProviderManager?
-    private var statusObserver: NSObjectProtocol?
+    private let helper = HelperClient()
+    private var pollTask: Task<Void, Never>?
+    /// true, пока идёт connect/disconnect — поллер в это время состояние не трогает.
+    private var busy = false
 
     private init() {
-        statusObserver = NotificationCenter.default.addObserver(
-            forName: .NEVPNStatusDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let session = note.object as? NETunnelProviderSession else { return }
-            Task { @MainActor in self?.syncState(session.status, session: session) }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, !Task.isCancelled, !self.busy else { continue }
+                await self.syncFromHelper()
+            }
         }
-        Task { await loadManager() }
     }
 
     deinit {
-        if let statusObserver {
-            NotificationCenter.default.removeObserver(statusObserver)
-        }
-    }
-
-    func loadManager() async {
-        do {
-            let managers = try await NETunnelProviderManager.loadAllFromPreferences()
-            manager = managers.first
-            if let session = manager?.connection as? NETunnelProviderSession {
-                syncState(session.status, session: session)
-            }
-        } catch {
-            state = .error(error.localizedDescription)
-        }
-    }
-
-    /// Зарегистрировать/обновить конфигурацию туннеля и сохранить в системе.
-    private func prepareManager() async throws -> NETunnelProviderManager {
-        let mgr = manager ?? NETunnelProviderManager()
-        let proto = NETunnelProviderProtocol()
-        proto.providerBundleIdentifier = SharedConfig.tunnelBundleId
-        proto.serverAddress = "wisp" // формальность для UI системы
-        mgr.protocolConfiguration = proto
-        mgr.localizedDescription = "Wisp"
-        mgr.isEnabled = true
-        try await mgr.saveToPreferences()
-        try await mgr.loadFromPreferences()
-        manager = mgr
-        return mgr
+        pollTask?.cancel()
     }
 
     func connect() async {
+        guard !busy else { return }
         let defaults = SharedConfig.sharedDefaults
         guard let configId = defaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId),
               ConfigStore.shared.rawUri(for: configId) != nil
@@ -77,25 +56,33 @@ final class VPNManager: ObservableObject {
             state = .error("Сначала добавь и выбери точку")
             return
         }
+        busy = true
+        defer { busy = false }
+        state = .connecting
         do {
-            let mgr = try await prepareManager()
-            state = .connecting
-            guard let session = mgr.connection as? NETunnelProviderSession else {
-                throw NSError(domain: "Wisp", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "Не удалось создать VPN-сессию",
-                ])
-            }
-            try session.startTunnel(options: [
-                "configId": configId as NSString,
-            ])
+            try HelperInstaller.shared.ensureRegistered()
+            let configJSON = try buildSmartConfig(selectedConfigId: configId)
+            connectedAt = try await helper.start(configJSON: configJSON)
+            state = .on
         } catch {
             state = .error(error.localizedDescription)
         }
     }
 
     func disconnect() {
+        guard !busy else { return }
+        busy = true
         state = .disconnecting
-        manager?.connection.stopVPNTunnel()
+        Task {
+            defer { self.busy = false }
+            do {
+                try await helper.stop()
+            } catch {
+                state = .error(error.localizedDescription)
+                return
+            }
+            state = .off
+        }
     }
 
     func toggle() async {
@@ -106,21 +93,48 @@ final class VPNManager: ObservableObject {
         }
     }
 
-    private func syncState(_ status: NEVPNStatus, session: NETunnelProviderSession? = nil) {
-        switch status {
-        case .connected:
+    /// Конфиг sing-box: urltest-группа по всем точкам в авто-режимах,
+    /// либо выбранная точка в ручном. Та же логика, что была в PacketTunnelProvider.
+    private func buildSmartConfig(selectedConfigId: String) throws -> String {
+        let defaults = SharedConfig.sharedDefaults
+        guard let rawUri = ConfigStore.shared.rawUri(for: selectedConfigId) else {
+            throw NSError(domain: "Wisp", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Сначала добавь и выбери точку",
+            ])
+        }
+        let mode = defaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "auto"
+        let directDomains = (defaults.string(forKey: SharedConfig.DefaultsKey.directDomains) ?? "")
+            .split(whereSeparator: \.isNewline).map(String.init)
+        let proxyDomains = (defaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? "")
+            .split(whereSeparator: \.isNewline).map(String.init)
+        return try singboxSmartConfig(
+            rawUris: ConfigStore.shared.allRawUris(),
+            selectedRawUri: rawUri,
+            mode: mode,
+            directDomains: directDomains,
+            proxyDomains: proxyDomains,
+            tunName: "utun"
+        )
+    }
+
+    /// Подтягивает состояние из helper'а: туннель мог остаться запущенным
+    /// между запусками приложения или упасть сам.
+    private func syncFromHelper() async {
+        guard let status = try? await helper.status() else { return }
+        switch (status.running, state) {
+        case (true, .off), (true, .error):
             state = .on
-            if let session {
-                connectedAt = session.connectedDate
+            connectedAt = status.startedAt ?? Date()
+        case (true, .on):
+            if connectedAt == nil { connectedAt = status.startedAt }
+        case (false, .on), (false, .connecting):
+            if let lastError = status.lastError {
+                state = .error(lastError)
+            } else {
+                state = .off
             }
-        case .connecting, .reasserting: state = .connecting
-        case .disconnecting: state = .disconnecting
-        case .disconnected, .invalid:
-            state = .off
-            connectedAt = nil
-        @unknown default:
-            state = .off
-            connectedAt = nil
+        default:
+            break
         }
     }
 }

@@ -2,10 +2,20 @@
 
 Обновлено: 2026-12-01.
 
+## Изменение архитектуры туннеля (2026-12-01)
+
+NetworkExtension (app extension, `packet-tunnel-provider`) заменён на **privileged helper + sing-box CLI**:
+
+- Entitlement `packet-tunnel-provider` выдаётся только через provisioning profile платного Apple Developer Program ($99/год). Ad-hoc подписанный NE-провайдер не запускается: приложение открывается, но `NETunnelProviderManager` отклоняет конфигурацию. Прежняя схема раздачи (ad-hoc DMG + `xattr -cr`) была с ней несовместима.
+- Теперь: приложение регистрирует launchd daemon через `SMAppService.daemon` (одно одобрение в Системных настройках → «Объекты входа и расширения»), daemon от root запускает `sing-box run` с конфигом, где `tun` inbound (`auto_route`, `strict_route`) сам создаёт utun. Управление — XPC по Mach service `com.denisdudyrew.wisp.helper`, helper принимает только клиентов с bundle id `com.denisdudyrew.wisp.app`.
+- Тот же подход используют Clash Verge и v2rayN на macOS; Happ и официальный sing-box (SFM) идут через NetworkExtension, потому что у них оплаченный аккаунт и Developer ID.
+- Удалено: таргет `WispTunnel`, App Group, Keychain access group, зависимость от `Libbox.xcframework` (скрипт `build-libbox.sh` оставлен как legacy для Android).
+- Публичный API `VPNManager` (`state`, `connectedAt`, `connect/disconnect/toggle`) не изменился — UI не тронут.
+
 ## Этап 1 — подключение
 
-- Импорт одного URI и HTTP(S)-подписок, хранение URI в Keychain, автообновление подписки раз в 12 часов.
-- Ручной выбор точки, запуск и остановка Network Extension.
+- Импорт одного URI и HTTP(S)-подписок, хранение URI в Keychain (без access group), автообновление подписки раз в 12 часов.
+- Ручной выбор точки, запуск и остановка туннеля через privileged helper (sing-box CLI от root, TUN/utun).
 - Статистика скорости загрузки/отдачи подключена к UI через Clash API sing-box (см. Этап 3).
 
 ## Этап 2 — Smart Engine
@@ -19,16 +29,16 @@
 
 - UI приведён к эталонному прототипу `design-prototype`: Lime-тема, большая кнопка подключения со свечением и кольцами сканирования, статус-строка с шагами проб, строки точек с чипом протокола и пинг-барами, кастомный сегмент режимов, тосты, онбординг в стиле прототипа.
 - UI показывает измеренную задержку точек: прямой TCP-пробник (`LatencyProbe`) меряет время TCP-handshake до сервера (без учёта прокси-пути), значения обновляются при выключенном туннеле.
-- Статистика ↓/↑ и аптайм: ядро включает в конфиге sing-box Clash API (`experimental.clash_api`, `127.0.0.1:19090`, только localhost); приложение читает `ws /traffic` (скорость с переподключением) и `GET /proxies` раз в 5с (живая задержка активного профиля из `urltest`-группы `wisp-auto`, fallback — выбранная вручную точка). Аптайм — из `NEVPNConnection.connectedDate`. Панель из трёх ячеек (↓, ↑, в сети) показывается при подключении, как в прототипе.
+- Статистика ↓/↑ и аптайм: ядро включает в конфиге sing-box Clash API (`experimental.clash_api`, `127.0.0.1:19090`, только localhost); приложение читает `ws /traffic` (скорость с переподключением) и `GET /proxies` раз в 5с (живая задержка активного профиля из `urltest`-группы `wisp-auto`, fallback — выбранная вручную точка). Аптайм — из времени запуска, которое возвращает helper по XPC. Панель из трёх ячеек (↓, ↑, в сети) показывается при подключении, как в прототипе.
 - При первом запуске показывается знакомство из трёх шагов.
 - Haptics и Android виджеты не относятся к macOS-сборке.
 
 ## Этап 4 — маршруты и beta
 
 - Настраиваемые доменные правила: направить домен напрямую или принудительно через VPN. Изменения применяются при следующем подключении.
-- Per-app маршруты пока не включены: текущий `NetworkExtension` bridge не предоставляет sing-box определение владельца соединения.
+- Per-app маршруты недоступны: sing-box без NetworkExtension на macOS не определяет владельца соединения.
 - Workflow `.github/workflows/macos.yml` собирает arm64 приложение и DMG, загружает артефакт в GitHub Actions.
-- Решение по раздаче: проект опенсорс, распространение через GitHub релизы без App Store. Подпись ad-hoc в CI, notarization не требуется; пользователям — инструкция «Правый клик → Открыть» или `xattr -cr /Applications/Wisp.app`.
+- Решение по раздаче: проект опенсорс, распространение через GitHub релизы без App Store. Подпись ad-hoc в CI, notarization не требуется; пользователям — инструкция «Правый клик → Открыть» или `xattr -cr /Applications/Wisp.app`. С переходом на helper эта схема становится полностью рабочей: ограниченных entitlements в проекте не осталось, платный Apple Developer аккаунт не нужен.
 - В menu bar есть ссылка «Вопрос или отзыв», открывающая форму GitHub Issues.
 
 ## Проверки
@@ -37,5 +47,6 @@
 - Все 40 профилей тестовой подписки разбираются Rust-ядром и принимаются `sing-box check`; конфиг Smart Engine с 40 профилями также проходит `sing-box check`.
 - Автоматический runtime smoke-тест: среди недоступного VLESS-профиля и рабочего Hysteria2 Smart Engine выбрал Hysteria2; HTTPS-запрос вернул 200.
 - TCP-доступность проверена для 40 из 40 серверов. Три проверенных VLESS-профиля не прошли реальный HTTPS-сеанс (два закрывают поток с неизвестной версией ответа, один не отвечает вовремя). Прямой Hysteria2 профиль также отдельно прошёл HTTPS smoke-тест.
-- Swift-источники проходят `swiftc -frontend -parse`. Полный Xcode build на этой машине недоступен: установлен Command Line Tools, но нет Xcode.
+- Swift-источники проходят `swiftc -frontend -parse` (включая `macos/Helper/`). Полный Xcode build на этой машине недоступен: установлен Command Line Tools, но нет Xcode.
+- **Непроверено вживую (нужна машина с Xcode):** регистрация helper'а через SMAppService с ad-hoc подписью, одобрение в «Объектах входа», XPC-рукопожатие, старт sing-box от root, снятие маршрутов при остановке.
 - У текущей рабочей папки нет Git-метаданных. Изменения нельзя отправить в репозиторий или запустить workflow без восстановления авторизации GitHub.

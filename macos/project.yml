@@ -11,8 +11,8 @@ settings:
     GENERATE_INFOPLIST_FILE: NO
     CURRENT_PROJECT_VERSION: 1
     MARKETING_VERSION: 0.1.0
-    DEVELOPMENT_TEAM: ""   # <- заполнить свой Team ID (Apple Developer)
-    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""   # не нужен: раздача ad-hoc, без Apple Developer Program
+    CODE_SIGN_STYLE: Manual
 
 targets:
   Wisp:
@@ -35,39 +35,41 @@ targets:
     entitlements:
       path: Wisp/Wisp.entitlements
     dependencies:
-      - target: WispTunnel
-        embed: true
-        codeSign: true
+      - target: WispHelper
+    postBuildScripts:
+      # Раскладываем helper, его launchd-plist и sing-box CLI по местам,
+      # которые ожидает SMAppService.daemon и сам helper.
+      - name: Embed privileged helper + sing-box
+        script: |
+          set -e
+          LS_DIR="$CONTENTS_FOLDER_PATH/Library/LaunchServices"
+          LD_DIR="$CONTENTS_FOLDER_PATH/Library/LaunchDaemons"
+          mkdir -p "$LS_DIR" "$LD_DIR"
+          cp "$BUILT_PRODUCTS_DIR/com.denisdudyrew.wisp.helper" "$LS_DIR/"
+          cp "$SRCROOT/Helper/com.denisdudyrew.wisp.helper.plist" "$LD_DIR/"
+          cp "$SRCROOT/Frameworks/sing-box" "$LS_DIR/sing-box"
+          chmod 755 "$LS_DIR/com.denisdudyrew.wisp.helper" "$LS_DIR/sing-box"
 
-  WispTunnel:
-    type: app-extension
+  WispHelper:
+    type: tool
     platform: macOS
     sources:
-      - path: WispTunnel
-      - path: Shared
-      - path: Generated
-        optional: true
+      - path: Helper
+        excludes:
+          - "*.plist"
+      - path: Shared/HelperProtocol.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.app.tunnel
-        INFOPLIST_FILE: WispTunnel/Info.plist
-        CODE_SIGN_ENTITLEMENTS: WispTunnel/WispTunnel.entitlements
-        LIBRARY_SEARCH_PATHS: $(inherited) "$(SRCROOT)/Frameworks"
-        OTHER_LDFLAGS: $(inherited) -lwisp_core -lSystem -lc -lm -lresolv
-        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks
-        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Frameworks"
-    entitlements:
-      path: WispTunnel/WispTunnel.entitlements
-    dependencies:
-      - framework: Frameworks/Libbox.xcframework
-        embed: true
+        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.helper
+        PRODUCT_NAME: com.denisdudyrew.wisp.helper
+        INFOPLIST_FILE: Helper/Info.plist
 
 schemes:
   Wisp:
     build:
       targets:
         Wisp: all
-        WispTunnel: all
+        WispHelper: all
     run:
       config: Debug
     archive:
