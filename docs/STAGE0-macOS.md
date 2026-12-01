@@ -27,14 +27,13 @@
 ### 4. Сборка sing-box — `scripts/build-libbox.sh`
 Клонирует sing-box v1.14.6 в `vendor/`, ставит gomobile, `gomobile bind -target=macos/arm64` → `macos/Frameworks/Libbox.xcframework`.
 
-## Что осталось
+## Сборка
 
-Полная сборка приложения и Libbox требует macOS SDK и Xcode toolchain. Устанавливать Xcode на рабочий Mac не обязательно: workflow `.github/workflows/macos.yml` выполняет сборку на macOS runner GitHub Actions, где Xcode уже установлен. Он тестирует Rust-ядро, собирает Rust и Libbox, генерирует Xcode-проект, затем собирает неподписанное приложение и прикладывает DMG к запуску workflow.
+Полная сборка приложения и Libbox требует macOS SDK и Xcode toolchain. Устанавливать Xcode на рабочий Mac не обязательно: workflow `.github/workflows/macos.yml` выполняет сборку на macOS runner GitHub Actions, где Xcode уже установлен. Он тестирует Rust-ядро, собирает Rust и Libbox, генерирует Xcode-проект, затем собирает неподписанное приложение и прикладывает DMG к запуску workflow. Успешная сборка из `main` также автоматически создаёт отдельный GitHub Release с DMG во вложениях.
 
-1. Отправить изменения в GitHub и проверить первый запуск workflow **macOS Build**. До успешной сборки этап 0 остаётся непроверенным на полном цикле.
-2. При необходимости локальной сборки открыть `macos/Wisp.xcodeproj` (сгенерировать его командой `cd macos && xcodegen`). Для проверки сборки в CI Team ID не нужен: используется `CODE_SIGNING_ALLOWED=NO`.
-3. Первая сборка на runner должна подтвердить совместимость Swift-кода с реальными gomobile-биндингами `Libbox.xcframework`; до неё их сигнатуры подтверждены только по исходникам sing-box v1.14.6.
-4. Для распространяемого подписанного DMG позже понадобятся Apple Developer Team и notarization (`hardened runtime` + `xcrun notarytool`); это относится к этапу 4.
+Полный Release build и упаковка DMG уже проверены на macOS runner. Workflow сохраняет DMG как Actions artifact и после каждого успешного билда `main` публикует отдельный GitHub Release. Сборка unsigned; для подписанного дистрибутива понадобятся Apple Developer Team и notarization (`hardened runtime` + `xcrun notarytool`), это относится к этапу 4.
+
+Для локальной сборки откройте `macos/Wisp.xcodeproj` (сгенерируйте командой `cd macos && xcodegen`). В CI Team ID не нужен: используется `CODE_SIGNING_ALLOWED=NO`.
 
 ## Структура
 

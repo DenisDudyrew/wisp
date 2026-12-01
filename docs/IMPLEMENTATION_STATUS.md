@@ -25,14 +25,13 @@
 
 - Настраиваемые доменные правила: направить домен напрямую или принудительно через VPN. Изменения применяются при следующем подключении.
 - Per-app маршруты пока не включены: текущий `NetworkExtension` bridge не предоставляет sing-box определение владельца соединения.
-- Workflow `.github/workflows/macos.yml` собирает arm64 приложение и DMG, загружает артефакт в GitHub Actions. Подписание и notarization не настроены.
+- Workflow `.github/workflows/macos.yml` собирает arm64 приложение и DMG, загружает артефакт в GitHub Actions и публикует отдельный GitHub Release после успешной сборки `main`. Подписание и notarization не настроены.
 - В menu bar есть ссылка «Вопрос или отзыв», открывающая форму GitHub Issues.
 
 ## Проверки
 
-- `cargo test --manifest-path core/Cargo.toml --locked`: 16 тестов проходят.
+- `cargo test --manifest-path core/Cargo.toml --locked`: 18 тестов проходят.
 - Все 40 профилей тестовой подписки разбираются Rust-ядром и принимаются `sing-box check`; конфиг Smart Engine с 40 профилями также проходит `sing-box check`.
 - Автоматический runtime smoke-тест: среди недоступного VLESS-профиля и рабочего Hysteria2 Smart Engine выбрал Hysteria2; HTTPS-запрос вернул 200.
 - TCP-доступность проверена для 40 из 40 серверов. Три проверенных VLESS-профиля не прошли реальный HTTPS-сеанс (два закрывают поток с неизвестной версией ответа, один не отвечает вовремя). Прямой Hysteria2 профиль также отдельно прошёл HTTPS smoke-тест.
-- Swift-источники проходят `swiftc -frontend -parse`. Полный Xcode build на этой машине недоступен: установлен Command Line Tools, но нет Xcode.
-- У текущей рабочей папки нет Git-метаданных. Изменения нельзя отправить в репозиторий или запустить workflow без восстановления авторизации GitHub.
+- Swift-источники проходят `swiftc -frontend -parse`; полный Release build и упаковка DMG проверены на GitHub macOS runner. Локально Xcode недоступен: установлен только Command Line Tools.
