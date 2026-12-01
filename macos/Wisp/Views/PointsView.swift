@@ -25,18 +25,7 @@ struct PointsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Lime.panel)
             }
-            if state.didImport {
-                Text("Точка добавлена ✨")
-                    .font(.caption)
-                    .foregroundStyle(Lime.acid)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Lime.toastBg)
-                    .task {
-                        try? await Task.sleep(for: .seconds(2))
-                        state.didImport = false
-                    }
-            }
+            addButton
         }
         .background(Lime.panel)
         .sheet(isPresented: $showImport) {
@@ -63,11 +52,12 @@ struct PointsView: View {
                     .disabled(state.isRefreshingSubscriptions)
                 }
             } label: {
-                Image(systemName: state.isRefreshingSubscriptions ? "arrow.clockwise" : "plus")
+                Image(systemName: state.isRefreshingSubscriptions ? "arrow.clockwise" : "ellipsis")
                     .font(.system(size: 13, weight: .bold))
                     .frame(width: 24, height: 24)
-                    .background(Lime.acid, in: Circle())
-                    .foregroundStyle(Lime.acidDeep)
+                    .background(Lime.chipBg, in: Circle())
+                    .overlay(Circle().stroke(Lime.chipBorder))
+                    .foregroundStyle(Lime.chipText)
             }
             .menuStyle(.borderlessButton)
             .frame(width: 24)
@@ -78,20 +68,27 @@ struct PointsView: View {
 
     private var modePicker: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Режим подключения")
-                .font(.caption2.weight(.medium))
+            ModeSegmented(selection: Binding(
+                get: { state.smartMode },
+                set: { state.smartMode = $0 }
+            ))
+            Text(modeHint)
+                .font(.system(size: 11.5))
                 .foregroundStyle(Lime.textFaint)
-            Picker("Режим подключения", selection: $state.smartMode) {
-                ForEach(AppState.SmartMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+                .padding(.horizontal, 4)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .disabled(state.configs.isEmpty)
+    }
+
+    private var modeHint: String {
+        switch state.smartMode {
+        case .auto: "Режим «Авто»: Wisp сам выбирает лучшую точку и переключает без тебя."
+        case .speed: "Режим «Скорость»: приоритет — минимальный отклик."
+        case .stability: "Режим «Стабильность»: реже переключаемся между точками."
+        case .manual: "Режим «Вручную»: используется только выбранная точка."
+        }
     }
 
     private var emptyState: some View {
@@ -106,10 +103,6 @@ struct PointsView: View {
                 .font(.caption)
                 .foregroundStyle(Lime.textFaint)
                 .multilineTextAlignment(.center)
-            Button("Импорт из буфера") { state.importFromClipboard() }
-                .buttonStyle(.borderedProminent)
-                .tint(Lime.acid)
-                .padding(.top, 6)
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -121,6 +114,7 @@ struct PointsView: View {
                 ForEach(state.configs) { cfg in
                     PointRow(
                         config: cfg,
+                        ping: state.pings[cfg.id],
                         isSelected: cfg.id == state.selectedId,
                         onSelect: { state.selectedId = cfg.id },
                         onDelete: { state.delete(cfg) }
@@ -129,6 +123,28 @@ struct PointsView: View {
             }
             .padding(12)
         }
+    }
+
+    private var addButton: some View {
+        Button { showImport = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .bold))
+                Text("Добавить конфиг / подписку")
+                    .font(.system(size: 13, weight: .bold))
+            }
+            .foregroundStyle(Lime.acidDim)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Lime.acid.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    .foregroundStyle(Color(hex: 0x536B32))
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(12)
     }
 
     private var importSheet: some View {
@@ -144,11 +160,14 @@ struct PointsView: View {
                 .scrollContentBackground(.hidden)
                 .background(Lime.ink)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+            Text("Поддерживаем: vless://, vmess://, trojan://, ss://, hysteria2://, tuic:// и подписки.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Lime.textFaint)
             HStack {
                 Button("Отмена", role: .cancel) { showImport = false }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Добавить") {
+                Button("Импортировать") {
                     state.importText(importText)
                     if state.importError == nil {
                         importText = ""
@@ -199,8 +218,37 @@ struct PointsView: View {
     }
 }
 
-struct PointRow: View {
+/// Сегмент режимов в стиле прототипа: кислотная заливка активного.
+private struct ModeSegmented: View {
+    @Binding var selection: AppState.SmartMode
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(AppState.SmartMode.allCases) { mode in
+                let active = selection == mode
+                Button { selection = mode } label: {
+                    Text(mode.title)
+                        .font(.system(size: 12, weight: active ? .bold : .semibold))
+                        .foregroundStyle(active ? Lime.acidDeep : Lime.textMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            active ? Lime.acid : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 10)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Lime.segmentBg, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Lime.line))
+    }
+}
+
+private struct PointRow: View {
     let config: ConfigStore.StoredConfig
+    let ping: Int?
     let isSelected: Bool
     let onSelect: () -> Void
     let onDelete: () -> Void
@@ -209,17 +257,15 @@ struct PointRow: View {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 10) {
-                Circle()
-                    .fill(isSelected ? Lime.acid : Lime.line)
-                    .frame(width: 8, height: 8)
+                ProtocolTile(label: config.protocolLabel, active: isSelected)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(config.name)
-                        .font(.callout.weight(.medium))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(Lime.text)
                         .lineLimit(1)
                     Text("\(config.server):\(config.port)")
-                        .font(.caption2)
-                        .foregroundStyle(Lime.textFaint)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Lime.textMuted)
                         .lineLimit(1)
                 }
                 Spacer()
@@ -231,24 +277,85 @@ struct PointRow: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text(config.protocolLabel)
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(isSelected ? Lime.acid : Lime.chipBg, in: Capsule())
-                    .foregroundStyle(isSelected ? Lime.acidDeep : Lime.chipText)
-                    .overlay(Capsule().stroke(Lime.chipBorder).opacity(isSelected ? 0 : 1))
+                Text(ping.map { "\($0) мс" } ?? "—")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Lime.pingColor(ping))
+                PingBars(ping: ping)
+                if isSelected {
+                    Circle()
+                        .fill(Lime.acid)
+                        .shadow(color: Lime.acid, radius: 5)
+                        .frame(width: 8, height: 8)
+                }
             }
-            .padding(10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(isSelected ? Lime.chipBg.opacity(0.6) : Color.clear)
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(isSelected ? Lime.acid.opacity(0.08) : Color.clear)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: 14)
                     .stroke(isSelected ? Lime.acid.opacity(0.5) : Lime.line, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+    }
+}
+
+/// Однотонный чип с короткой меткой протокола (аналог FlagDot из прототипа).
+private struct ProtocolTile: View {
+    let label: String
+    let active: Bool
+
+    private var short: String {
+        switch label.lowercased() {
+        case let s where s.contains("vless"): return "VL"
+        case let s where s.contains("vmess"): return "VM"
+        case let s where s.contains("trojan"): return "TR"
+        case let s where s.contains("hysteria") || s.contains("hy2"): return "H2"
+        case let s where s.contains("tuic"): return "TU"
+        case let s where s.contains("ss"): return "SS"
+        default: return String(label.prefix(2)).uppercased()
+        }
+    }
+
+    var body: some View {
+        Text(short)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(active ? Lime.acidDeep : Lime.chipText)
+            .frame(width: 40, height: 40)
+            .background(active ? Lime.acid : Lime.chipBg, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(active ? Lime.acid : Lime.chipBorder)
+            )
+    }
+}
+
+/// Пинг-бары по семантике Lime.pingColor (<40 / <80 / <130 мс).
+private struct PingBars: View {
+    let ping: Int?
+
+    private var level: Int {
+        guard let ping else { return 0 }
+        switch ping {
+        case ..<40: return 4
+        case 40..<80: return 3
+        case 80..<130: return 2
+        default: return 1
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 3) {
+            ForEach(0..<4, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(i < level ? Lime.pingColor(ping) : Lime.text.opacity(0.12))
+                    .frame(width: 3, height: [6.5, 9.5, 12, 14][i])
+            }
+        }
+        .frame(height: 14)
     }
 }

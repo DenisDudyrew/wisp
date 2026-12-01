@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 
@@ -26,7 +27,8 @@ final class AppState: ObservableObject {
         }
     }
     @Published var importError: String?
-    @Published var didImport = false
+    @Published private(set) var toastMessage: String?
+    @Published private(set) var pings: [String: Int] = [:]
     @Published private(set) var isRefreshingSubscriptions = false
     @Published var smartMode: SmartMode {
         didSet { SharedConfig.sharedDefaults.set(smartMode.rawValue, forKey: SharedConfig.DefaultsKey.smartMode) }
@@ -39,6 +41,8 @@ final class AppState: ObservableObject {
     }
 
     let vpn = VPNManager.shared
+    let stats = ClashMonitor()
+    private var cancellables = Set<AnyCancellable>()
 
     init() {
         smartMode = SmartMode(rawValue: SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "") ?? .auto
@@ -46,10 +50,24 @@ final class AppState: ObservableObject {
         proxyDomainsText = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? ""
         reload()
         selectedId = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId)
+        refreshPings()
+        vpn.$state
+            .filter { $0 == .off }
+            .sink { [weak self] _ in self?.refreshPings() }
+            .store(in: &cancellables)
+        vpn.$state
+            .sink { [weak self] state in
+                if state == .on {
+                    self?.stats.start()
+                } else {
+                    self?.stats.stop()
+                }
+            }
+            .store(in: &cancellables)
         Task { await refreshSubscriptions() }
         Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(12 * 60 * 60))
+                try? await Task.sleep(for: .hours(12))
                 guard !Task.isCancelled else { return }
                 await self?.refreshSubscriptions()
             }
@@ -64,6 +82,41 @@ final class AppState: ObservableObject {
         }
         if selectedId == nil {
             selectedId = configs.first?.id
+        }
+        refreshPings()
+    }
+
+    func showToast(_ message: String) {
+        toastMessage = message
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if toastMessage == message { toastMessage = nil }
+        }
+    }
+
+    /// Прямые TCP-пробы всех точек. Пока туннель поднят, не запускаем:
+    /// измерения ушли бы в VPN и показали бы путь через прокси, а не до сервера.
+    func refreshPings() {
+        let targets = configs
+        guard !targets.isEmpty else {
+            pings = [:]
+            return
+        }
+        guard vpn.state == .off || vpn.state == .disconnecting else { return }
+        Task {
+            let measured = await withTaskGroup(of: (String, Int?).self) { group in
+                for cfg in targets {
+                    group.addTask {
+                        (cfg.id, await LatencyProbe.measure(host: cfg.server, port: cfg.port))
+                    }
+                }
+                var result: [String: Int] = [:]
+                for await (id, ms) in group {
+                    if let ms { result[id] = ms }
+                }
+                return result
+            }
+            pings = measured
         }
     }
 
@@ -87,7 +140,7 @@ final class AppState: ObservableObject {
         do {
             _ = try ConfigStore.shared.importUri(trimmed)
             importError = nil
-            didImport = true
+            showToast("Точка добавлена ✨")
             reload()
         } catch {
             importError = "Не понял формат. Кинь vless://, vmess://, trojan://, ss://, hy2://, tuic:// или подписку"
@@ -100,7 +153,7 @@ final class AppState: ObservableObject {
         do {
             _ = try await ConfigStore.shared.refreshSubscription(url: url)
             importError = nil
-            didImport = true
+            showToast("Подписка добавлена ✨")
             reload()
         } catch {
             importError = error.localizedDescription

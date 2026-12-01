@@ -18,6 +18,14 @@ enum Lime {
     static let chipText = Color(hex: 0xAEBE9C)
     static let toastBg = Color(hex: 0x303F25)
     static let toastBorder = Color(hex: 0x627E47)
+    static let segmentBg = Color(hex: 0x151812)
+
+    /// Заливка активной главной кнопки (design-prototype ConnectButton, состояние on).
+    static let acidGradient = LinearGradient(
+        colors: [Color(hex: 0xE0FFA2), Color(hex: 0xD4F58A), Color(hex: 0xA9CF5E)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
 
     /// Семантика пинга: <40 acid, <80 салатовый, <130 amber, выше — красноватый.
     static func pingColor(_ ms: Int?) -> Color {

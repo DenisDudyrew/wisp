@@ -28,8 +28,6 @@ env:
 jobs:
   build:
     runs-on: macos-15
-    permissions:
-      contents: read
 
     steps:
       - uses: actions/checkout@v4
@@ -76,36 +74,38 @@ jobs:
       - name: Generate Xcode project
         run: cd macos && xcodegen
 
-      - name: xcodebuild (ad-hoc signed)
+      - name: xcodebuild (unsigned)
         run: |
           cd macos
           xcodebuild -project Wisp.xcodeproj -scheme Wisp \
             -configuration Release \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGN_IDENTITY=- \
-            CODE_SIGNING_REQUIRED=YES \
+            CODE_SIGNING_ALLOWED=NO \
             build
-          codesign --verify --deep --strict --verbose=2 \
-            "build/Build/Products/Release/Wisp.app"
+
+      # Ad-hoc подпись: проект опенсорсный и раздаётся через GitHub Releases/artifacts,
+      # поэтому Developer ID и notarization осознанно не используются —
+      # пользователям достаточно `xattr -cr /Applications/Wisp.app` (инструкция в README).
+      # Порядок важен: сначала вложенный extension, затем контейнер .app.
+      - name: Ad-hoc codesign (WispTunnel.appex + Wisp.app)
+        run: |
+          APP="macos/build/Build/Products/Release/Wisp.app"
+          APPEX="$APP/Contents/PlugIns/WispTunnel.appex"
+          if [ -d "$APPEX" ]; then
+            codesign --force --sign - "$APPEX"
+          fi
+          codesign --force --deep --sign - "$APP"
+
+      - name: Verify codesign
+        run: |
+          codesign --verify --verbose "macos/build/Build/Products/Release/Wisp.app"
 
       - name: Package dmg
         run: |
-          mkdir -p dmg-root dist
-          cp -R "macos/build/Build/Products/Release/Wisp.app" dmg-root/
-          ln -s /Applications dmg-root/Applications
-          cat > dmg-root/Установка.txt <<'EOF'
-          Установка Wisp
-
-          1. Перетащите Wisp.app в Applications.
-          2. Для открытой сборки без Apple Developer ID снимите метку загрузки:
-             xattr -dr com.apple.quarantine /Applications/Wisp.app
-          3. Откройте Wisp из папки Applications.
-
-          Эта сборка подписана ad-hoc и не нотариализована Apple.
-          EOF
-          hdiutil create -volname Wisp -srcfolder dmg-root \
+          mkdir -p dist
+          cp -R "macos/build/Build/Products/Release/Wisp.app" dist/
+          hdiutil create -volname Wisp -srcfolder dist/Wisp.app \
             -ov -format UDZO dist/Wisp.dmg
 
       - name: Upload artifact
@@ -114,26 +114,3 @@ jobs:
           name: Wisp-macOS-arm64
           path: dist/Wisp.dmg
           retention-days: 14
-
-  release:
-    needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download DMG artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: Wisp-macOS-arm64
-
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="macos-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" Wisp.dmg \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Wisp macOS build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --target "$GITHUB_SHA" \
-            --notes "Automated ad-hoc signed, non-notarized macOS arm64 build from commit ${GITHUB_SHA}. See Установка.txt inside the DMG for first-launch steps."

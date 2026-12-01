@@ -240,6 +240,42 @@ fn smart_config_generates_urltest_and_preserves_manual_selection() {
 }
 
 #[test]
+fn smart_config_exposes_clash_api_and_urltest() {
+    let a = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@a.example.com:443?security=tls&sni=a.example.com#A";
+    let b = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@b.example.com:443?security=tls&sni=b.example.com#B";
+    let auto: serde_json::Value = serde_json::from_str(
+        &singbox_smart_config(
+            vec![a.into(), b.into()],
+            a.into(),
+            "auto".into(),
+            vec![],
+            vec![],
+            "utun".into(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        auto["experimental"]["clash_api"]["external_controller"],
+        "127.0.0.1:19090"
+    );
+    assert_eq!(auto["outbounds"][2]["type"], "urltest");
+    assert_eq!(auto["route"]["final"], "wisp-auto");
+
+    let full: serde_json::Value = serde_json::from_str(&singbox_full_config(a, "utun").unwrap())
+        .unwrap();
+    assert_eq!(
+        full["experimental"]["clash_api"]["external_controller"],
+        "127.0.0.1:19090"
+    );
+    assert!(full["outbounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|o| o["type"] != "urltest"));
+}
+
+#[test]
 fn smart_config_rejects_malformed_route_domains() {
     let node = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@a.example.com:443?security=tls&sni=a.example.com#A";
     let result = singbox_smart_config(

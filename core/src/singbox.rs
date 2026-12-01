@@ -261,6 +261,9 @@ pub fn smart_config_json(
             }
         ],
         "outbounds": outbounds,
+        "experimental": {
+            "clash_api": { "external_controller": "127.0.0.1:19090" }
+        },
         "route": {
             "final": final_tag,
             "auto_detect_interface": true,
