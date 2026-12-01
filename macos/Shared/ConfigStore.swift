@@ -29,26 +29,39 @@ final class ConfigStore {
 
     private init() {}
 
-    func loadAll() -> [StoredConfig] {
-        let query: [String: Any] = [
+    /// macOS 26 запрещает связку kSecMatchLimitAll + kSecReturnData (errSecParam -50):
+    /// сначала забираем persistent refs всех записей сервиса, затем данные каждой
+    /// по отдельности (такой запрос разрешён).
+    private func loadAllData(service: String) -> [Data] {
+        let refsQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecReturnAttributes as String: true,
-            kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnPersistentRef as String: true,
         ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let items = result as? [[String: Any]]
+        var refsResult: CFTypeRef?
+        guard SecItemCopyMatching(refsQuery as CFDictionary, &refsResult) == errSecSuccess,
+              let refs = refsResult as? [Data]
         else { return [] }
-
-        return items.compactMap { item in
-            guard let data = item[kSecValueData as String] as? Data,
-                  let cfg = try? JSONDecoder().decode(StoredConfig.self, from: data)
+        return refs.compactMap { ref in
+            let dataQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecValuePersistentRef as String: ref,
+                kSecReturnData as String: true,
+            ]
+            var dataResult: CFTypeRef?
+            guard SecItemCopyMatching(dataQuery as CFDictionary, &dataResult) == errSecSuccess
             else { return nil }
-            return cfg
+            return dataResult as? Data
         }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func loadAll() -> [StoredConfig] {
+        loadAllData(service: service)
+            .compactMap { try? JSONDecoder().decode(StoredConfig.self, from: $0) }
+            .reduce(into: [String: StoredConfig]()) { $0[$1.id] = $1 } // дедуп по id
+            .values
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     @discardableResult
@@ -98,22 +111,11 @@ final class ConfigStore {
     }
 
     func loadSubscriptions() -> [StoredSubscription] {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: subscriptionService,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let items = result as? [[String: Any]]
-        else { return [] }
-
-        return items.compactMap { item in
-            guard let data = item[kSecValueData as String] as? Data else { return nil }
-            return try? JSONDecoder().decode(StoredSubscription.self, from: data)
-        }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        loadAllData(service: subscriptionService)
+            .compactMap { try? JSONDecoder().decode(StoredSubscription.self, from: $0) }
+            .reduce(into: [String: StoredSubscription]()) { $0[$1.id] = $1 } // дедуп по id
+            .values
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     /// Fetches a subscription, persists its nodes, then removes nodes no longer in the feed.

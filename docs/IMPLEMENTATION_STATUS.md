@@ -43,6 +43,8 @@ NetworkExtension (app extension, `packet-tunnel-provider`) заменён на *
 
 ## Проверки
 
+- macOS Build в CI зелёный: сборка ядра и sing-box CLI, xcodebuild, ad-hoc подпись, DMG-артефакт (PR #3/#4).
+- Исправлено по первому живому запуску на macOS 26.7: `SecItemCopyMatching` со связкой `kSecMatchLimitAll` + `kSecReturnData` запрещён (errSecParam) — чтение Keychain переведено на двухфазную схему (persistent refs → данные по одной записи); воспроизведено и проверено локальным ad-hoc бинарём.
 - `cargo test --manifest-path core/Cargo.toml --locked`: 19 тестов проходят (включая проверку `experimental.clash_api` в сгенерированном конфиге).
 - Все 40 профилей тестовой подписки разбираются Rust-ядром и принимаются `sing-box check`; конфиг Smart Engine с 40 профилями также проходит `sing-box check`.
 - Автоматический runtime smoke-тест: среди недоступного VLESS-профиля и рабочего Hysteria2 Smart Engine выбрал Hysteria2; HTTPS-запрос вернул 200.
