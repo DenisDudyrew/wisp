@@ -113,7 +113,8 @@ final class VPNManager: ObservableObject {
             mode: mode,
             directDomains: directDomains,
             proxyDomains: proxyDomains,
-            tunName: "utun"
+            // sing-box requires a numbered utun interface name on macOS.
+            tunName: "utun9"
         )
     }
 
