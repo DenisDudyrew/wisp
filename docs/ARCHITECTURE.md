@@ -7,7 +7,7 @@
 | UI | Kotlin + Jetpack Compose | SwiftUI + menu bar app |
 | VPN-туннель | VpnService | Privileged helper (launchd daemon, root) + sing-box TUN/utun |
 | Proxy-ядро | sing-box (gomobile .aar) | sing-box CLI (запускается helper'ом от root) |
-| Хранилище | DataStore + EncryptedSharedPreferences | Keychain (локально, без access group) |
+| Хранилище | DataStore + EncryptedSharedPreferences | JSON-файлы `~/Library/Application Support/Wisp/` (0600) |
 
 ### Почему на macOS не NetworkExtension
 
@@ -32,7 +32,7 @@ app/
 macos/
 ├── Wisp/           # SwiftUI app: окно + menu bar, AppState, VPNManager, XPC-клиент
 ├── Helper/         # privileged daemon: XPC-сервер, запуск/стоп sing-box CLI
-├── Shared/         # общий код app ↔ helper (XPC-протокол), Keychain ConfigStore
+├── Shared/         # общий код app ↔ helper (XPC-протокол), файловый ConfigStore
 └── Frameworks/     # libwisp_core.a (Rust FFI), sing-box CLI (генерятся)
 ```
 
@@ -49,7 +49,7 @@ macos/
 SmartEngine и парсеры конфигов — переносимая логика. Вариант: вынести в Rust/Go библиотеку с биндингами (унификация поведения Android/macOS), решить на этапе 0.
 
 ## Безопасность
-- Конфиги в защищённом хранилище (Keychain), активный sing-box конфиг helper пишет в `/Library/Application Support/Wisp/` с правами 0600 root
+- Конфиги в `~/Library/Application Support/Wisp/*.json` с правами 0600 (Keychain не используется: при ad-hoc подписи cdhash меняется каждую сборку, и macOS спрашивает пароль связки по каждой записи после каждого обновления), активный sing-box конфиг helper пишет в `/Library/Application Support/Wisp/` с правами 0600 root
 - Helper проверяет подпись XPC-клиента (designated requirement по bundle id; при переходе на Developer ID добавить `anchor apple generic` + Team ID)
 - Нет телеметрии по умолчанию
 - Аудит зависимостей (proxy-ядро = критичная поверхность)

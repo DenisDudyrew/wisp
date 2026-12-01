@@ -21,7 +21,7 @@ VPN-клиент с «умным» выбором сервера: пользов
 
 ### Этап 0 — фундамент (macOS) ✅
 - SwiftUI + privileged helper, Rust-ядро через FFI (uniffi), sing-box CLI (запускается daemon'ом от root, TUN/utun).
-- Парсер всех протоколов + подписки; хранение конфигов и URL подписок в Keychain (локально, без access group).
+- Парсер всех протоколов + подписки; хранение конфигов и URL подписок в JSON-файлах `~/Library/Application Support/Wisp/` (0600; Keychain заменён — ad-hoc подпись вызывала циклические запросы пароля связки).
 - **2026-12-01:** NetworkExtension заменён на privileged helper — entitlement `packet-tunnel-provider` требует платный Apple Developer Program, что несовместимо с ad-hoc раздачей. Подробности: [ARCHITECTURE.md](ARCHITECTURE.md#почему-на-macos-не-networkextension).
 
 ### Этап 1 — MVP подключения ✅

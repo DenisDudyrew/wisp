@@ -22,7 +22,7 @@
 ### 3. macOS-приложение `macos/` (XcodeGen)
 - `project.yml` → `Wisp.xcodeproj`: таргеты **Wisp** (SwiftUI app) + **WispHelper** (privileged daemon, эмбедится в app)
 - UI по дизайн-системе Lime: окно 2-колонки (гигантская кнопка | точки), MenuBarExtra с иконкой статуса
-- Хранилище конфигов — Keychain (без access group: raw URI с секретами наружу не торчат)
+- Хранилище конфигов — JSON-файлы `~/Library/Application Support/Wisp/` (0600): raw URI с секретами доступны только процессам пользователя. Keychain не используется — при ad-hoc подписи он запрашивает пароль связки по каждой записи после каждой пересборки (см. IMPLEMENTATION_STATUS)
 - `WispHelper`: launchd daemon через `SMAppService.daemon`, XPC-сервер (`MachServices`), проверка клиента по bundle id; по команде приложения пишет конфиг в `/Library/Application Support/Wisp/` (0600) и запускает `sing-box run` от root — sing-box сам поднимает utun и маршруты
 - `VPNManager`: регистрация helper'а, генерация smart-конфига через Rust FFI, старт/стоп по XPC, поллинг статуса раз в 3с
 - Исходники Swift **проходят `swiftc -frontend -parse`**. Полный `xcodebuild`/typecheck требует Xcode; установленный Command Line Tools собран с несовпадающей версией Swift.
@@ -47,7 +47,7 @@ macos/
 ├── project.yml        # XcodeGen-спека (источник правды для проекта)
 ├── Wisp/              # SwiftUI app: UI (Lime), AppState, VPNManager, HelperClient
 ├── Helper/            # privileged daemon: XPC-сервер, SingBoxRunner, launchd plist
-├── Shared/            # Lime-токены, XPC-протокол, Keychain ConfigStore
+├── Shared/            # Lime-токены, XPC-протокол, файловый ConfigStore
 ├── Generated/         # uniffi Swift-биндинги (генерятся)
 └── Frameworks/        # libwisp_core.a, sing-box CLI (генерятся)
 scripts/

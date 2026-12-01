@@ -143,7 +143,7 @@ final class AppState: ObservableObject {
             let loadedIDs = Set(self.configs.map(\.id))
             let importedIDs = Set(configs.map(\.id))
             guard !importedIDs.isEmpty, importedIDs.isSubset(of: loadedIDs) else {
-                importError = "Точки разобраны, но не появились в хранилище. Проверь доступ приложения к Keychain."
+                importError = "Точки разобраны, но не появились в хранилище. Проверь доступ к ~/Library/Application Support/Wisp/."
                 return false
             }
             importError = nil
@@ -169,7 +169,7 @@ final class AppState: ObservableObject {
             }
             let loadedIDs = Set(configs.map(\.id))
             guard Set(subscription.configIds).isSubset(of: loadedIDs) else {
-                importError = "Подписка разобрана, но точки не появились в хранилище. Проверь доступ приложения к Keychain."
+                importError = "Подписка разобрана, но точки не появились в хранилище. Проверь доступ к ~/Library/Application Support/Wisp/."
                 return false
             }
             importError = nil

@@ -11,7 +11,7 @@
 - [ ] macOS: SwiftUI + privileged helper (sing-box CLI, TUN) — раздача DMG без Apple Developer Program
 - [ ] Интеграция sing-box core: gomobile (Android), CLI через launchd daemon (macOS)
 - [ ] Парсер конфигов: subscription links, vless://, vmess://, trojan://, ss://, hysteria2://, QR
-- [ ] Локальное хранилище конфигов (EncryptedSharedPreferences / Keychain)
+- [ ] Локальное хранилище конфигов (EncryptedSharedPreferences на Android / JSON-файл 0600 на macOS)
 
 ## Этап 1. MVP подключения (2–3 недели)
 - [ ] Ручной выбор конфига + подключение (tun-режим)
