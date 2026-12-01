@@ -66,6 +66,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.helper
         PRODUCT_NAME: com.denisdudyrew.wisp.helper
         INFOPLIST_FILE: Helper/Info.plist
+        # Встраиваем Info.plist в __TEXT бинаря: identifier подписи тогда
+        # стабилен и совпадает с Label launchd-plist'а (требование SMAppService).
+        GENERATE_INFOPLIST_SECTION_IN_BINARY: YES
 
 schemes:
   Wisp:
