@@ -39,11 +39,14 @@ targets:
     postBuildScripts:
       # Раскладываем helper, его launchd-plist и sing-box CLI по местам,
       # которые ожидает SMAppService.daemon и сам helper.
+      # CONTENTS_FOLDER_PATH — относительный, поэтому обязательно
+      # через $BUILT_PRODUCTS_DIR (иначе файлы уедут в $SRCROOT/Wisp.app).
       - name: Embed privileged helper + sing-box
         script: |
           set -e
-          LS_DIR="$CONTENTS_FOLDER_PATH/Library/LaunchServices"
-          LD_DIR="$CONTENTS_FOLDER_PATH/Library/LaunchDaemons"
+          APP_CONTENTS="$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH"
+          LS_DIR="$APP_CONTENTS/Library/LaunchServices"
+          LD_DIR="$APP_CONTENTS/Library/LaunchDaemons"
           mkdir -p "$LS_DIR" "$LD_DIR"
           cp "$BUILT_PRODUCTS_DIR/com.denisdudyrew.wisp.helper" "$LS_DIR/"
           cp "$SRCROOT/Helper/com.denisdudyrew.wisp.helper.plist" "$LD_DIR/"

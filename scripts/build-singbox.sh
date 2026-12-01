@@ -21,7 +21,7 @@ echo "==> go build sing-box CLI (darwin/arm64)"
 cd "$SRC"
 mkdir -p "$OUT"
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build \
-    -tags with_gvisor,with_quic,with_grpc,with_utls,with_reality_server,with_clash_api,with_ech \
+    -tags with_gvisor,with_quic,with_grpc,with_utls,with_clash_api \
     -trimpath -ldflags "-s -w" \
     -o "$OUT/sing-box" \
     ./cmd/sing-box
