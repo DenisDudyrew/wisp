@@ -1,9 +1,13 @@
 import Foundation
-import Security
 import CryptoKit
 
-/// Хранилище конфигов в Keychain (без access group: NetworkExtension больше нет,
-/// делиться записями не с кем). Ключ = id конфига (fnv1a от URI), значение — JSON + raw URI.
+/// Хранилище конфигов в JSON-файлах (~/Library/Application Support/Wisp/, права 0600).
+/// Keychain сознательно не используется: приложение подписывается ad-hoc, у ad-hoc
+/// подписи cdhash меняется при каждой сборке, и ACL Keychain-записей перестаёт
+/// доверять обновлённому бинарю — macOS начинает спрашивать пароль связки по каждой
+/// записи при каждом обновлении. Файл с правами 0600 даёт тот же уровень защиты
+/// (доступ только у процессов этого пользователя), но не зависит от подписи.
+/// Так же хранят конфиги v2rayN, Clash Verge и другие клиенты.
 final class ConfigStore {
     struct StoredConfig: Codable, Identifiable, Equatable {
         let id: String
@@ -24,61 +28,92 @@ final class ConfigStore {
     }
 
     static let shared = ConfigStore()
-    private let service = "com.denisdudyrew.wisp.configs"
-    private let subscriptionService = "com.denisdudyrew.wisp.subscriptions"
 
-    private init() {}
+    private let lock = NSLock()
+    private let directory: URL
+    private let configsFile: URL
+    private let subscriptionsFile: URL
 
-    /// macOS 26 запрещает связку kSecMatchLimitAll + kSecReturnData (errSecParam -50):
-    /// сначала забираем persistent refs всех записей сервиса, затем данные каждой
-    /// по отдельности (такой запрос разрешён).
-    private func loadAllData(service: String) -> [Data] {
-        let refsQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-            kSecReturnPersistentRef as String: true,
-        ]
-        var refsResult: CFTypeRef?
-        guard SecItemCopyMatching(refsQuery as CFDictionary, &refsResult) == errSecSuccess,
-              let refs = refsResult as? [Data]
-        else { return [] }
-        return refs.compactMap { ref in
-            let dataQuery: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecValuePersistentRef as String: ref,
-                kSecReturnData as String: true,
-            ]
-            var dataResult: CFTypeRef?
-            guard SecItemCopyMatching(dataQuery as CFDictionary, &dataResult) == errSecSuccess
-            else { return nil }
-            return dataResult as? Data
+    private init() {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        directory = appSupport.appendingPathComponent("Wisp", isDirectory: true)
+        configsFile = directory.appendingPathComponent("configs.json")
+        subscriptionsFile = directory.appendingPathComponent("subscriptions.json")
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+    }
+
+    // MARK: - Persistence
+
+    private func loadFile<T: Codable>(_ type: [String: T].Type, from url: URL) -> [String: T] {
+        guard let data = try? Data(contentsOf: url),
+              let dict = try? JSONDecoder().decode(type, from: data)
+        else { return [:] }
+        return dict
+    }
+
+    @discardableResult
+    private func saveFile<T: Codable>(_ dict: [String: T], to url: URL) -> Bool {
+        guard let data = try? JSONEncoder().encode(dict) else { return false }
+        do {
+            try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            return true
+        } catch {
+            return false
         }
     }
 
+    private func loadConfigDict() -> [String: StoredConfig] {
+        loadFile([String: StoredConfig].self, from: configsFile)
+    }
+
+    private func loadSubscriptionDict() -> [String: StoredSubscription] {
+        loadFile([String: StoredSubscription].self, from: subscriptionsFile)
+    }
+
+    // MARK: - Configs
+
     func loadAll() -> [StoredConfig] {
-        loadAllData(service: service)
-            .compactMap { try? JSONDecoder().decode(StoredConfig.self, from: $0) }
-            .reduce(into: [String: StoredConfig]()) { $0[$1.id] = $1 } // дедуп по id
-            .values
+        lock.lock()
+        defer { lock.unlock() }
+        return loadConfigDict().values
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     @discardableResult
     func save(_ config: StoredConfig) -> Bool {
-        guard let data = try? JSONEncoder().encode(config) else { return false }
-        let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: config.id,
-        ]
-        SecItemDelete(base as CFDictionary)
-        var attrs = base
-        attrs[kSecAttrLabel as String] = "Wisp: \(config.name)"
-        attrs[kSecValueData as String] = data
-        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
+        lock.lock()
+        defer { lock.unlock() }
+        var dict = loadConfigDict()
+        dict[config.id] = config
+        return saveFile(dict, to: configsFile)
     }
+
+    func delete(id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var dict = loadConfigDict()
+        dict.removeValue(forKey: id)
+        saveFile(dict, to: configsFile)
+    }
+
+    func rawUri(for id: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadConfigDict()[id]?.rawUri
+    }
+
+    func allRawUris() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return loadConfigDict().values.map(\.rawUri)
+    }
+
+    // MARK: - Import
 
     func importUri(_ raw: String) throws -> [StoredConfig] {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,9 +123,8 @@ final class ConfigStore {
         } else {
             parsed = try parseSubscriptionContent(content: trimmed)
         }
-        var savedIDs: [String] = []
         let configs = parsed.map { info in
-            let cfg = StoredConfig(
+            StoredConfig(
                 id: info.id,
                 name: info.name,
                 protocolLabel: info.protocol,
@@ -98,28 +132,29 @@ final class ConfigStore {
                 port: info.port,
                 rawUri: info.rawUri
             )
-            return cfg
         }
+        lock.lock()
+        defer { lock.unlock() }
+        var dict = loadConfigDict()
         for config in configs {
-            guard save(config) else {
-                savedIDs.forEach { delete(id: $0) }
-                throw SubscriptionError.storage
-            }
-            savedIDs.append(config.id)
+            dict[config.id] = config
+        }
+        guard saveFile(dict, to: configsFile) else {
+            throw SubscriptionError.storage
         }
         return configs
     }
 
+    // MARK: - Subscriptions
+
     func loadSubscriptions() -> [StoredSubscription] {
-        loadAllData(service: subscriptionService)
-            .compactMap { try? JSONDecoder().decode(StoredSubscription.self, from: $0) }
-            .reduce(into: [String: StoredSubscription]()) { $0[$1.id] = $1 } // дедуп по id
-            .values
+        lock.lock()
+        defer { lock.unlock() }
+        return loadSubscriptionDict().values
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     /// Fetches a subscription, persists its nodes, then removes nodes no longer in the feed.
-    /// The subscription URL is stored in Keychain because providers often put access tokens in it.
     func refreshSubscription(url rawURL: String) async throws -> StoredSubscription {
         let value = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: value),
@@ -144,7 +179,6 @@ final class ConfigStore {
         guard !parsed.isEmpty else { throw SubscriptionError.empty }
 
         let id = subscriptionID(for: value)
-        let previous = loadSubscriptions().first { $0.id == id }
         let stored = parsed.map { info in
             StoredConfig(
                 id: "sub-\(id)-\(info.id)",
@@ -157,13 +191,16 @@ final class ConfigStore {
             )
         }
 
-        var savedIDs: [String] = []
+        lock.lock()
+        defer { lock.unlock() }
+        let previous = loadSubscriptionDict()[id]
+
+        var configDict = loadConfigDict()
         for config in stored {
-            guard save(config) else {
-                savedIDs.forEach { delete(id: $0) }
-                throw SubscriptionError.storage
-            }
-            savedIDs.append(config.id)
+            configDict[config.id] = config
+        }
+        guard saveFile(configDict, to: configsFile) else {
+            throw SubscriptionError.storage
         }
 
         let subscription = StoredSubscription(
@@ -171,44 +208,27 @@ final class ConfigStore {
             name: url.host ?? value,
             url: value,
             updatedAt: Date(),
-            configIds: savedIDs
+            configIds: stored.map(\.id)
         )
-        guard save(subscription) else {
-            savedIDs.forEach { delete(id: $0) }
+        var subDict = loadSubscriptionDict()
+        subDict[id] = subscription
+        guard saveFile(subDict, to: subscriptionsFile) else {
             throw SubscriptionError.storage
         }
 
-        let keep = Set(savedIDs)
-        previous?.configIds.filter { !keep.contains($0) }.forEach { delete(id: $0) }
+        // Remove nodes that disappeared from the feed.
+        let keep = Set(stored.map(\.id))
+        let stale = (previous?.configIds ?? []).filter { !keep.contains($0) }
+        if !stale.isEmpty {
+            var refreshed = loadConfigDict()
+            stale.forEach { refreshed.removeValue(forKey: $0) }
+            saveFile(refreshed, to: configsFile)
+        }
         return subscription
-    }
-
-    private func save(_ subscription: StoredSubscription) -> Bool {
-        guard let data = try? JSONEncoder().encode(subscription) else { return false }
-        let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: subscriptionService,
-            kSecAttrAccount as String: subscription.id,
-        ]
-        SecItemDelete(base as CFDictionary)
-        var attrs = base
-        attrs[kSecAttrLabel as String] = "Wisp subscription: \(subscription.name)"
-        attrs[kSecValueData as String] = data
-        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
     }
 
     private func subscriptionID(for url: String) -> String {
         SHA256.hash(data: Data(url.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
-    }
-
-    func delete(id: String) {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: id,
-        ]
-        SecItemDelete(query as CFDictionary)
     }
 
     enum SubscriptionError: LocalizedError {
@@ -224,16 +244,8 @@ final class ConfigStore {
             case .badResponse: "Сервер подписки вернул ошибку"
             case .invalidEncoding: "Ответ подписки не в UTF-8"
             case .empty: "В подписке не нашлось поддерживаемых конфигов"
-            case .storage: "Не удалось сохранить подписку в Keychain"
+            case .storage: "Не удалось сохранить подписку на диск"
             }
         }
-    }
-
-    func rawUri(for id: String) -> String? {
-        loadAll().first { $0.id == id }?.rawUri
-    }
-
-    func allRawUris() -> [String] {
-        loadAll().map(\.rawUri)
     }
 }

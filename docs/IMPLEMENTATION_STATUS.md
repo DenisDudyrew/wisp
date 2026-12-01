@@ -14,7 +14,7 @@ NetworkExtension (app extension, `packet-tunnel-provider`) заменён на *
 
 ## Этап 1 — подключение
 
-- Импорт одного URI и HTTP(S)-подписок, хранение URI в Keychain (без access group), автообновление подписки раз в 12 часов.
+- Импорт одного URI и HTTP(S)-подписок, хранение URI в JSON-файлах `~/Library/Application Support/Wisp/` с правами 0600 (Keychain заменён на файл: при ad-hoc подписи cdhash меняется каждую сборку, и macOS спрашивала пароль связки по каждой из ~40 записей после каждого обновления — как у v2rayN/Clash Verge), автообновление подписки раз в 12 часов.
 - Ручной выбор точки, запуск и остановка туннеля через privileged helper (sing-box CLI от root, TUN/utun).
 - Статистика скорости загрузки/отдачи подключена к UI через Clash API sing-box (см. Этап 3).
 
@@ -44,7 +44,7 @@ NetworkExtension (app extension, `packet-tunnel-provider`) заменён на *
 ## Проверки
 
 - macOS Build в CI зелёный: сборка ядра и sing-box CLI, xcodebuild, ad-hoc подпись, DMG-артефакт (PR #3/#4).
-- Исправлено по первому живому запуску на macOS 26.7: `SecItemCopyMatching` со связкой `kSecMatchLimitAll` + `kSecReturnData` запрещён (errSecParam) — чтение Keychain переведено на двухфазную схему (persistent refs → данные по одной записи); воспроизведено и проверено локальным ad-hoc бинарём.
+- Исправлено по первому живому запуску на macOS 26.7: `SecItemCopyMatching` со связкой `kSecMatchLimitAll` + `kSecReturnData` запрещён (errSecParam) — чтение Keychain переведено на двухфазную схему (persistent refs → данные по одной записи); воспроизведено и проверено локальным ad-hoc бинарём. Впоследствии Keychain заменён файловым хранилищем целиком (см. Этап 1): ad-hoc подпись меняет cdhash при каждой сборке, ACL записей перестаёт доверять обновлённому бинарю, и macOS зацикленно запрашивает пароль связки «Вход» по каждой записи.
 - `cargo test --manifest-path core/Cargo.toml --locked`: 19 тестов проходят (включая проверку `experimental.clash_api` в сгенерированном конфиге).
 - Все 40 профилей тестовой подписки разбираются Rust-ядром и принимаются `sing-box check`; конфиг Smart Engine с 40 профилями также проходит `sing-box check`.
 - Автоматический runtime smoke-тест: среди недоступного VLESS-профиля и рабочего Hysteria2 Smart Engine выбрал Hysteria2; HTTPS-запрос вернул 200.
