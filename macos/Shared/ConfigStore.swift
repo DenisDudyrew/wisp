@@ -59,7 +59,7 @@ final class ConfigStore {
     func loadAll() -> [StoredConfig] {
         loadAllData(service: service)
             .compactMap { try? JSONDecoder().decode(StoredConfig.self, from: $0) }
-            .reduce(into: [String: StoredConfig]()) { $0[$1.id] = $0 } // дедуп по id
+            .reduce(into: [String: StoredConfig]()) { $0[$1.id] = $1 } // дедуп по id
             .values
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
