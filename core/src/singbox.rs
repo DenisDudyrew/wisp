@@ -166,7 +166,7 @@ fn insert_transport(out: &mut Map<String, Value>, tr: &Transport) {
 }
 
 /// Full minimal sing-box config: tun inbound + the given outbound + direct/block.
-/// Used by the NetworkExtension to boot libbox with one chosen config.
+/// Used by the macOS privileged helper to run sing-box CLI with one chosen config.
 pub fn full_config_json(cfg: &Config, tun_name: &str) -> Value {
     smart_config_json(
         std::slice::from_ref(cfg),

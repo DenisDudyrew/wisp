@@ -5,9 +5,15 @@
 | Слой | Android | macOS |
 |------|---------|-------|
 | UI | Kotlin + Jetpack Compose | SwiftUI + menu bar app |
-| VPN-туннель | VpnService | NetworkExtension (Packet Tunnel) |
-| Proxy-ядро | sing-box (gomobile .aar) | sing-box (XCFramework / Go FFI) |
-| Хранилище | DataStore + EncryptedSharedPreferences | SwiftData + Keychain |
+| VPN-туннель | VpnService | Privileged helper (launchd daemon, root) + sing-box TUN/utun |
+| Proxy-ядро | sing-box (gomobile .aar) | sing-box CLI (запускается helper'ом от root) |
+| Хранилище | DataStore + EncryptedSharedPreferences | Keychain (локально, без access group) |
+
+### Почему на macOS не NetworkExtension
+
+Entitlement `packet-tunnel-provider` — ограниченный: он должен быть авторизован provisioning profile, а его выдаёт только платный Apple Developer Program ($99/год). Ad-hoc подписанный Network Extension запустить нельзя: приложение откроется, но `NETunnelProviderManager` откажется сохранять конфигурацию. Плюс для раздачи вне App Store провайдер обязан быть system extension с Developer ID + notarization.
+
+Поэтому — подход Clash Verge / v2rayN: приложение через `SMAppService` регистрирует launchd daemon (`com.denisdudyrew.wisp.helper`), тот от root запускает `sing-box run` с конфигом, где `tun` inbound с `auto_route`/`strict_route` сам создаёт utun-интерфейс и маршруты. Пользователь один раз разрешает фоновый компонент в Системных настройках. Управление — по XPC (Mach service), helper принимает соединения только от процесса с bundle id приложения.
 
 ## Модули (Android)
 
@@ -23,12 +29,11 @@ app/
 ## Модули (macOS)
 
 ```
-Wisp/
-├── App/            # SwiftUI: главное окно + menu bar
-├── Core/           # парсеры конфигов, модели, хранилище
-├── SmartEngine/    # пробы, скоринг, auto-failover
-├── Tunnel/         # NetworkExtension target, мост к sing-box
-└── Shared/         # общий код app <-> extension (App Group)
+macos/
+├── Wisp/           # SwiftUI app: окно + menu bar, AppState, VPNManager, XPC-клиент
+├── Helper/         # privileged daemon: XPC-сервер, запуск/стоп sing-box CLI
+├── Shared/         # общий код app ↔ helper (XPC-протокол), Keychain ConfigStore
+└── Frameworks/     # libwisp_core.a (Rust FFI), sing-box CLI (генерятся)
 ```
 
 ## SmartEngine — как выбирает конфиг
@@ -44,7 +49,8 @@ Wisp/
 SmartEngine и парсеры конфигов — переносимая логика. Вариант: вынести в Rust/Go библиотеку с биндингами (унификация поведения Android/macOS), решить на этапе 0.
 
 ## Безопасность
-- Конфиги в защищённом хранилище
+- Конфиги в защищённом хранилище (Keychain), активный sing-box конфиг helper пишет в `/Library/Application Support/Wisp/` с правами 0600 root
+- Helper проверяет подпись XPC-клиента (designated requirement по bundle id; при переходе на Developer ID добавить `anchor apple generic` + Team ID)
 - Нет телеметрии по умолчанию
 - Аудит зависимостей (proxy-ядро = критичная поверхность)
-- macOS: notarization + hardened runtime для раздачи dmg
+- macOS: ad-hoc подпись в CI без notarization — осознанно, опенсорс-раздача через GitHub Releases

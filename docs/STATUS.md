@@ -11,20 +11,21 @@ VPN-клиент с «умным» выбором сервера: пользов
 | Путь | Назначение | Состояние |
 |---|---|---|
 | `core/` | Rust-ядро: парсеры URI/подписок (vless, vmess, trojan, ss, hysteria2, tuic), генератор конфига sing-box | 19 тестов зелёные |
-| `macos/` | SwiftUI-приложение (Wisp) + Network Extension (WispTunnel), собирается через XcodeGen | собирается в CI |
-| `vendor/sing-box` | sing-box v1.14.6 → `Libbox.xcframework` (gomobile) | собирается в CI |
+| `macos/` | SwiftUI-приложение (Wisp) + privileged helper (WispHelper, launchd daemon), собирается через XcodeGen | собирается в CI |
+| `vendor/sing-box` | sing-box v1.14.6 → CLI-бинарь `macos/Frameworks/sing-box` (go build) | собирается в CI |
 | `design-prototype/` | Эталонный UI-прототип (React + Tailwind) | эталон, не поставляется |
 | `app/` | Веб-зеркало прототипа (shadcn scaffold), компоненты 1:1 с прототипом | не поставляется |
-| `.github/workflows/macos.yml` | CI: тесты Rust, сборка ядра и Libbox, xcodebuild, ad-hoc подпись, DMG-артефакт | работает |
+| `.github/workflows/macos.yml` | CI: тесты Rust, сборка ядра и sing-box CLI, xcodebuild, ad-hoc подпись, DMG-артефакт | работает |
 
 ## Что сделано
 
 ### Этап 0 — фундамент (macOS) ✅
-- SwiftUI + NetworkExtension, Rust-ядро через FFI (uniffi), sing-box через `Libbox.xcframework`.
-- Парсер всех протоколов + подписки; хранение конфигов и URL подписок в Keychain (App Group, доступно extension).
+- SwiftUI + privileged helper, Rust-ядро через FFI (uniffi), sing-box CLI (запускается daemon'ом от root, TUN/utun).
+- Парсер всех протоколов + подписки; хранение конфигов и URL подписок в Keychain (локально, без access group).
+- **2026-12-01:** NetworkExtension заменён на privileged helper — entitlement `packet-tunnel-provider` требует платный Apple Developer Program, что несовместимо с ad-hoc раздачей. Подробности: [ARCHITECTURE.md](ARCHITECTURE.md#почему-на-macos-не-networkextension).
 
 ### Этап 1 — MVP подключения ✅
-- Ручной выбор точки, запуск/остановка туннеля (tun-режим).
+- Ручной выбор точки, запуск/остановка туннеля (tun-режим, sing-box от root).
 - Импорт одного URI и HTTPS-подписок, автообновление подписок раз в 12 часов.
 - Статистика ↓/↑ в UI: ядро включает в конфиге Clash API sing-box (`127.0.0.1:19090`); приложение читает `ws /traffic` (скорость) и `GET /proxies` (живая задержка активного профиля).
 
@@ -39,7 +40,7 @@ VPN-клиент с «умным» выбором сервера: пользов
 
 ### Этап 4 — маршруты и beta (частично ✅)
 - Доменные правила: «напрямую» / «всегда через VPN», применяются при следующем подключении.
-- CI: сборка arm64 + DMG-артефакт, **ad-hoc подпись** (осознанно: опенсорс, раздача через GitHub релизы, без App Store; notarization не нужна, пользователям — «Правый клик → Открыть» / `xattr -cr`).
+- CI: сборка arm64 + DMG-артефакт, **ad-hoc подпись** (осознанно: опенсорс, раздача через GitHub релизы, без App Store; notarization не нужна, пользователям — «Правый клик → Открыть» / `xattr -cr`). Ограниченных entitlements в проекте нет — схема полностью совместима с ad-hoc.
 - Фидбек-канал: ссылка на GitHub Issues в menu bar.
 
 ## Что осталось сделать
@@ -51,11 +52,11 @@ VPN-клиент с «умным» выбором сервера: пользов
 - [ ] Тост о failover («Сервер лёг. Уже переключили ✨») — UI готов, нужен источник события (мониторинг смены `now` в `wisp-auto` через Clash API).
 
 ### Этап 4 — остаток
-- [ ] Per-app маршруты — **заблокировано архитектурно**: NetworkExtension bridge не передаёт владельца соединения в sing-box. Варианты: ждать/искать API, либо отдельный system extension.
+- [ ] Per-app маршруты — недоступны: sing-box без NetworkExtension на macOS не определяет владельца соединения.
 - [ ] GitHub Releases: автоматическая публикация релиза с DMG из `main` (в workflow частично заложено — проверить после первого стабильного билда).
 
 ### Верификация
-- [ ] Прогнать живой сценарий на машине с Xcode: подключение, панель ↓/↑, живая задержка, failover-тост. Локально нет Xcode — только `swiftc -parse` + CI.
+- [ ] Прогнать живой сценарий на машине с Xcode: одобрение helper'а в «Объектах входа», подключение, панель ↓/↑, живая задержка, failover-тост, снятие маршрутов после отключения. Локально нет Xcode — только `swiftc -parse` + CI.
 - [ ] Репозиторий восстановлен (была утеряна `.git`-папка); коммиты снова уходят в `DenisDudyrew/wisp`.
 
 ### Платформы
@@ -72,6 +73,8 @@ VPN-клиент с «умным» выбором сервера: пользов
 # тесты ядра
 cargo test --manifest-path core/Cargo.toml --locked
 # синтаксис Swift (без Xcode)
-swiftc -frontend -parse macos/Wisp/**/*.swift macos/Shared/*.swift
-# полная сборка — только в CI (нужен Xcode + gomobile toolchain)
+swiftc -frontend -parse macos/Wisp/**/*.swift macos/Shared/*.swift macos/Helper/*.swift
+# sing-box CLI для helper'а
+scripts/build-singbox.sh
+# полная сборка — только в CI (нужен Xcode toolchain)
 ```

@@ -2,8 +2,8 @@ import Foundation
 import Security
 import CryptoKit
 
-/// Хранилище конфигов в Keychain (shared access group — доступно и из extension).
-/// Ключ = id конфига (fnv1a от URI), значение = JSON метаданных + raw URI.
+/// Хранилище конфигов в Keychain (без access group: NetworkExtension больше нет,
+/// делиться записями не с кем). Ключ = id конфига (fnv1a от URI), значение — JSON + raw URI.
 final class ConfigStore {
     struct StoredConfig: Codable, Identifiable, Equatable {
         let id: String
@@ -33,7 +33,6 @@ final class ConfigStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccessGroup as String: SharedConfig.keychainGroup,
             kSecReturnAttributes as String: true,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll,
@@ -59,7 +58,6 @@ final class ConfigStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: config.id,
-            kSecAttrAccessGroup as String: SharedConfig.keychainGroup,
         ]
         SecItemDelete(base as CFDictionary)
         var attrs = base
@@ -103,7 +101,6 @@ final class ConfigStore {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: subscriptionService,
-            kSecAttrAccessGroup as String: SharedConfig.keychainGroup,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
@@ -190,7 +187,6 @@ final class ConfigStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: subscriptionService,
             kSecAttrAccount as String: subscription.id,
-            kSecAttrAccessGroup as String: SharedConfig.keychainGroup,
         ]
         SecItemDelete(base as CFDictionary)
         var attrs = base
@@ -209,7 +205,6 @@ final class ConfigStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: id,
-            kSecAttrAccessGroup as String: SharedConfig.keychainGroup,
         ]
         SecItemDelete(query as CFDictionary)
     }

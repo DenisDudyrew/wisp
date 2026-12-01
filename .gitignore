@@ -6,6 +6,7 @@ vendor/sing-box/
 
 # Собранные бинарники (пересобираются скриптами)
 macos/Frameworks/libwisp_core.a
+macos/Frameworks/sing-box
 macos/Frameworks/Libbox.xcframework/
 macos/Frameworks/wisp_coreFFI/wisp_coreFFI.h
 macos/Frameworks/wisp_coreFFI/module.modulemap
