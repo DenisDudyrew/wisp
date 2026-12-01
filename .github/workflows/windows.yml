@@ -1,0 +1,58 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [main, 'codex/**']
+    paths:
+      - 'windows/**'
+      - 'core/**'
+      - '.github/workflows/windows.yml'
+  pull_request:
+    paths:
+      - 'windows/**'
+      - 'core/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SINGBOX_VERSION: v1.14.6
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Download sing-box Windows x64 release
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod "https://api.github.com/repos/SagerNet/sing-box/releases/tags/$env:SINGBOX_VERSION"
+          $asset = $release.assets | Where-Object { $_.name -match 'windows-amd64.*\.zip$' } | Select-Object -First 1
+          if (-not $asset) { throw "No Windows amd64 archive found for $env:SINGBOX_VERSION" }
+          $archive = Join-Path $env:RUNNER_TEMP $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          $extract = Join-Path $env:RUNNER_TEMP 'sing-box'
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $binary = Get-ChildItem $extract -Recurse -Filter sing-box.exe | Select-Object -First 1
+          if (-not $binary) { throw 'sing-box.exe missing from release archive' }
+          "SING_BOX_EXE=$($binary.FullName)" >> $env:GITHUB_ENV
+
+      - name: Build Wisp Windows bundle
+        shell: pwsh
+        run: .\windows\build.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wisp-Windows-x64
+          path: windows/dist/**
+          if-no-files-found: error
+          retention-days: 14

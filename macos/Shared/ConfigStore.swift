@@ -77,7 +77,8 @@ final class ConfigStore {
         } else {
             parsed = try parseSubscriptionContent(content: trimmed)
         }
-        return parsed.map { info in
+        var savedIDs: [String] = []
+        let configs = parsed.map { info in
             let cfg = StoredConfig(
                 id: info.id,
                 name: info.name,
@@ -86,9 +87,16 @@ final class ConfigStore {
                 port: info.port,
                 rawUri: info.rawUri
             )
-            save(cfg)
             return cfg
         }
+        for config in configs {
+            guard save(config) else {
+                savedIDs.forEach { delete(id: $0) }
+                throw SubscriptionError.storage
+            }
+            savedIDs.append(config.id)
+        }
+        return configs
     }
 
     func loadSubscriptions() -> [StoredSubscription] {

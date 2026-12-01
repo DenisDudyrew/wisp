@@ -125,38 +125,59 @@ final class AppState: ObservableObject {
             importError = "Буфер пуст — скопируй ссылку или подписку"
             return
         }
-        importText(text)
+        Task { _ = await importText(text) }
     }
 
-    func importText(_ text: String) {
+    @discardableResult
+    func importText(_ text: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: trimmed),
            url.scheme?.lowercased() == "https",
            url.host != nil {
-            Task { await addSubscription(url: trimmed) }
-            return
+            return await addSubscription(url: trimmed)
         }
 
         do {
-            _ = try ConfigStore.shared.importUri(trimmed)
-            importError = nil
-            showToast("Точка добавлена ✨")
+            let configs = try ConfigStore.shared.importUri(trimmed)
             reload()
+            let loadedIDs = Set(self.configs.map(\.id))
+            let importedIDs = Set(configs.map(\.id))
+            guard !importedIDs.isEmpty, importedIDs.isSubset(of: loadedIDs) else {
+                importError = "Точки разобраны, но не появились в хранилище. Проверь доступ приложения к Keychain."
+                return false
+            }
+            importError = nil
+            showToast("Добавлено точек: \(configs.count) ✨")
+            return true
         } catch {
-            importError = "Не понял формат. Кинь vless://, vmess://, trojan://, ss://, hy2://, tuic:// или подписку"
+            importError = error.localizedDescription
+            return false
         }
     }
 
-    func addSubscription(url: String) async {
+    @discardableResult
+    func addSubscription(url: String) async -> Bool {
         isRefreshingSubscriptions = true
         defer { isRefreshingSubscriptions = false }
         do {
-            _ = try await ConfigStore.shared.refreshSubscription(url: url)
-            importError = nil
-            showToast("Подписка добавлена ✨")
+            let subscription = try await ConfigStore.shared.refreshSubscription(url: url)
             reload()
+            let count = subscription.configIds.count
+            guard count > 0 else {
+                importError = "Подписка обновилась, но не содержит поддерживаемых точек"
+                return false
+            }
+            let loadedIDs = Set(configs.map(\.id))
+            guard Set(subscription.configIds).isSubset(of: loadedIDs) else {
+                importError = "Подписка разобрана, но точки не появились в хранилище. Проверь доступ приложения к Keychain."
+                return false
+            }
+            importError = nil
+            showToast("Добавлено точек: \(count) ✨")
+            return true
         } catch {
             importError = error.localizedDescription
+            return false
         }
     }
 

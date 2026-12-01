@@ -163,21 +163,31 @@ struct PointsView: View {
             Text("Поддерживаем: vless://, vmess://, trojan://, ss://, hysteria2://, tuic:// и подписки.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Lime.textFaint)
+            if let error = state.importError {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(hex: 0xF0B2A9))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Button("Отмена", role: .cancel) { showImport = false }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Импортировать") {
-                    state.importText(importText)
-                    if state.importError == nil {
-                        importText = ""
-                        showImport = false
+                    Task {
+                        if await state.importText(importText) {
+                            importText = ""
+                            showImport = false
+                        }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
                 .tint(Lime.acid)
-                .disabled(importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.isRefreshingSubscriptions)
+                if state.isRefreshingSubscriptions {
+                    ProgressView().controlSize(.small)
+                }
             }
         }
         .padding(20)
@@ -228,7 +238,9 @@ private struct ModeSegmented: View {
                 let active = selection == mode
                 Button { selection = mode } label: {
                     Text(mode.title)
-                        .font(.system(size: 12, weight: active ? .bold : .semibold))
+                        .font(.system(size: 13, weight: active ? .bold : .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                         .foregroundStyle(active ? Lime.acidDeep : Lime.textMuted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)

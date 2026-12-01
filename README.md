@@ -10,8 +10,8 @@ VPN-клиент нового поколения: импортируешь ко�
 
 ## Платформы
 
-- **MVP: Android + macOS (Apple Silicon)**
-- Далёкие планы: iOS, Windows
+- **MVP: Android + macOS (Apple Silicon) + Windows x64**
+- Далёкие планы: iOS
 
 ## Ключевые фичи
 
@@ -28,10 +28,18 @@ VPN-клиент нового поколения: импортируешь ко�
 2. При первом запуске Gatekeeper предупредит о неподписанном приложении: **правый клик по Wisp.app → «Открыть»** и подтверди запуск. Либо в терминале: `xattr -cr /Applications/Wisp.app`.
 3. Почему так: проект опенсорс и распространяется вне App Store; сборка подписана ad-hoc в CI, notarization не используется — macOS считает приложение «от неустановленного разработчика», но это безопасно обходится шагом выше.
 
+## Тестовые сборки Android и Windows
+
+- Android APK и Windows x64 bundle собираются отдельными GitHub Actions workflow и публикуются как workflow artifacts.
+- Android-клиент в текущем проходе покрывает импорт и генерацию Smart Engine-конфига; VPN tunnel пока не включён.
+- Windows-клиент запускает sing-box с TUN-конфигом и запросит права администратора. Это тестовая сборка без инсталлятора.
+
 ## Структура репозитория
 
 - `core/` — общее Rust-ядро: парсинг профилей, конфиги sing-box, Smart Engine.
 - `macos/` — нативный macOS клиент на SwiftUI и NetworkExtension.
+- `android/` — Android клиент на Kotlin/Compose.
+- `windows/` — Windows x64 клиент на WPF, Rust helper и sing-box.
 - `scripts/` и `.github/workflows/` — сборка ядра, libbox и DMG.
 - `design-prototype/` — кликабельный дизайн-прототип v0.2 (React + Vite + Tailwind, `npm i && npm run dev`)
 - `docs/PLAN.md` — роадмап и этапы

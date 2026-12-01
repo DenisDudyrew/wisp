@@ -12,7 +12,7 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider().overlay(Lime.line)
             PointsView()
-                .frame(width: 300)
+                .frame(width: 380)
                 .frame(maxHeight: .infinity)
         }
         .background(
