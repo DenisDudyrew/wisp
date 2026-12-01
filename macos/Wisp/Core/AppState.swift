@@ -49,7 +49,7 @@ final class AppState: ObservableObject {
         Task { await refreshSubscriptions() }
         Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .hours(12))
+                try? await Task.sleep(for: .seconds(12 * 60 * 60))
                 guard !Task.isCancelled else { return }
                 await self?.refreshSubscriptions()
             }

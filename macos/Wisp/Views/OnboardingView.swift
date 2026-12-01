@@ -39,7 +39,6 @@ struct OnboardingView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
             Button(page == pages.count - 1 ? "Поехали" : "Дальше") {
                 if page == pages.count - 1 { onFinish() } else { page += 1 }
             }
