@@ -11,8 +11,15 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
 
     /// Путь к бинарнику sing-box: лежит рядом с helper'ом
     /// (Wisp.app/Contents/Library/LaunchServices/).
+    ///
+    /// argv[0] использовать нельзя: launchd запускает daemon с относительным
+    /// BundleProgram ("Contents/Library/..."), и URL(fileURLWithPath:) разворачивает
+    /// его от cwd daemon'а ("/"), получается "/Contents/..." — фальшивый путь.
     private var singBoxURL: URL {
-        let helperURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var size = UInt32(buffer.count)
+        _NSGetExecutablePath(&buffer, &size)
+        let helperURL = URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath()
         return helperURL.deletingLastPathComponent().appendingPathComponent("sing-box")
     }
 
