@@ -95,7 +95,11 @@ jobs:
           APP="macos/build/Build/Products/Release/Wisp.app"
           LS_DIR="$APP/Contents/Library/LaunchServices"
           codesign --force --sign - "$LS_DIR/sing-box"
-          codesign --force --sign - "$LS_DIR/com.denisdudyrew.wisp.helper"
+          # Идентификатор подписи helper'а обязан совпадать с Label в launchd-plist'е,
+          # иначе SMAppService возвращает .notFound (компонент «не найден»).
+          # Явный -i нужен, т.к. у unsigned-бинаря без встроенного Info.plist
+          # codesign выводит идентификатор ненадёжно.
+          codesign --force --sign - -i com.denisdudyrew.wisp.helper "$LS_DIR/com.denisdudyrew.wisp.helper"
           codesign --force --deep --sign - "$APP"
 
       - name: Verify bundle layout + codesign
@@ -104,6 +108,7 @@ jobs:
           test -x "$APP/Contents/Library/LaunchServices/sing-box"
           test -x "$APP/Contents/Library/LaunchServices/com.denisdudyrew.wisp.helper"
           test -f "$APP/Contents/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.plist"
+          codesign -dv "$APP/Contents/Library/LaunchServices/com.denisdudyrew.wisp.helper" 2>&1 | grep -q "Identifier=com.denisdudyrew.wisp.helper"
           codesign --verify --verbose "$APP"
 
       - name: Package dmg
