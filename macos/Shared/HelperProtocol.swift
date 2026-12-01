@@ -1,8 +1,8 @@
 import Foundation
 
 /// Mach-сервис privileged helper'а (launchd daemon, root).
-/// Должен совпадать с Label в Helper/com.denisdudyrew.wisp.helper.plist.
-let kWispHelperMachService = "com.denisdudyrew.wisp.helper"
+/// Должен совпадать с Label в plist нового Wisp helper'а.
+let kWispHelperMachService = "com.denisdudyrew.wisp.helper.v2"
 
 /// Bundle id основного приложения: helper принимает XPC-соединения только от него.
 let kWispAppBundleId = "com.denisdudyrew.wisp.app"

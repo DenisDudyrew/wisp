@@ -9,6 +9,8 @@ import Foundation
 /// helper'у передаётся целиком по XPC.
 enum SharedConfig {
     /// Имя launchd-plist'а helper'а в Contents/Library/LaunchDaemons.
+    // v2 deliberately avoids the legacy SMTest registration that used the
+    // same launchd label while resolving its helper from a different bundle.
     static let daemonPlistName = "com.denisdudyrew.wisp.helper.plist"
 
     enum DefaultsKey {

@@ -63,7 +63,7 @@ targets:
       - path: Shared/HelperProtocol.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.helper
+        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.helper.v2
         PRODUCT_NAME: com.denisdudyrew.wisp.helper
         INFOPLIST_FILE: Helper/Info.plist
         # Встраиваем Info.plist в __TEXT бинаря: identifier подписи тогда
