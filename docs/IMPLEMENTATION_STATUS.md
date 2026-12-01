@@ -25,7 +25,7 @@
 
 - Настраиваемые доменные правила: направить домен напрямую или принудительно через VPN. Изменения применяются при следующем подключении.
 - Per-app маршруты пока не включены: текущий `NetworkExtension` bridge не предоставляет sing-box определение владельца соединения.
-- Workflow `.github/workflows/macos.yml` собирает arm64 приложение и DMG, загружает артефакт в GitHub Actions и публикует отдельный GitHub Release после успешной сборки `main`. Подписание и notarization не настроены.
+- Workflow `.github/workflows/macos.yml` собирает arm64 приложение с ad-hoc подписью, проверяет подпись, пакует DMG с ярлыком Applications и инструкцией для снятия quarantine, затем публикует GitHub Release после успешной сборки `main`. Apple Developer ID и notarization не настроены.
 - В menu bar есть ссылка «Вопрос или отзыв», открывающая форму GitHub Issues.
 
 ## Проверки

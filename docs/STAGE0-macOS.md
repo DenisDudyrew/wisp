@@ -31,9 +31,9 @@
 
 Полная сборка приложения и Libbox требует macOS SDK и Xcode toolchain. Устанавливать Xcode на рабочий Mac не обязательно: workflow `.github/workflows/macos.yml` выполняет сборку на macOS runner GitHub Actions, где Xcode уже установлен. Он тестирует Rust-ядро, собирает Rust и Libbox, генерирует Xcode-проект, затем собирает неподписанное приложение и прикладывает DMG к запуску workflow. Успешная сборка из `main` также автоматически создаёт отдельный GitHub Release с DMG во вложениях.
 
-Полный Release build и упаковка DMG уже проверены на macOS runner. Workflow сохраняет DMG как Actions artifact и после каждого успешного билда `main` публикует отдельный GitHub Release. Сборка unsigned; для подписанного дистрибутива понадобятся Apple Developer Team и notarization (`hardened runtime` + `xcrun notarytool`), это относится к этапу 4.
+Полный Release build и упаковка DMG уже проверены на macOS runner. Workflow сохраняет DMG как Actions artifact и после каждого успешного билда `main` публикует отдельный GitHub Release. Сборка ad-hoc signed, но не нотариализована; Gatekeeper может потребовать ручное снятие quarantine. Для стандартного дистрибутива понадобятся Apple Developer Team, Network Extension profile и notarization (`hardened runtime` + `xcrun notarytool`), это относится к этапу 4.
 
-Для локальной сборки откройте `macos/Wisp.xcodeproj` (сгенерируйте командой `cd macos && xcodegen`). В CI Team ID не нужен: используется `CODE_SIGNING_ALLOWED=NO`.
+Для локальной сборки откройте `macos/Wisp.xcodeproj` (сгенерируйте командой `cd macos && xcodegen`). Ad-hoc подпись не требует Team ID.
 
 ## Структура
 

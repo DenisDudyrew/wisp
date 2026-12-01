@@ -76,21 +76,35 @@ jobs:
       - name: Generate Xcode project
         run: cd macos && xcodegen
 
-      - name: xcodebuild (unsigned)
+      - name: xcodebuild (ad-hoc signed)
         run: |
           cd macos
           xcodebuild -project Wisp.xcodeproj -scheme Wisp \
             -configuration Release \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_REQUIRED=YES \
             build
+          codesign --verify --deep --strict --verbose=2 \
+            "build/Build/Products/Release/Wisp.app"
 
       - name: Package dmg
         run: |
           mkdir -p dmg-root dist
           cp -R "macos/build/Build/Products/Release/Wisp.app" dmg-root/
           ln -s /Applications dmg-root/Applications
+          cat > dmg-root/Установка.txt <<'EOF'
+          Установка Wisp
+
+          1. Перетащите Wisp.app в Applications.
+          2. Для открытой сборки без Apple Developer ID снимите метку загрузки:
+             xattr -dr com.apple.quarantine /Applications/Wisp.app
+          3. Откройте Wisp из папки Applications.
+
+          Эта сборка подписана ad-hoc и не нотариализована Apple.
+          EOF
           hdiutil create -volname Wisp -srcfolder dmg-root \
             -ov -format UDZO dist/Wisp.dmg
 
@@ -122,4 +136,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "Wisp macOS build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
             --target "$GITHUB_SHA" \
-            --notes "Automated unsigned macOS arm64 build from commit ${GITHUB_SHA}."
+            --notes "Automated ad-hoc signed, non-notarized macOS arm64 build from commit ${GITHUB_SHA}. See Установка.txt inside the DMG for first-launch steps."
