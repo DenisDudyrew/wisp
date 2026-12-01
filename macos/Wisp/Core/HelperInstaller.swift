@@ -36,21 +36,34 @@ final class HelperInstaller {
         switch service.status {
         case .enabled:
             return
-        case .notRegistered:
-            do {
-                try service.register()
-            } catch {
-                throw InstallError.failed(error.localizedDescription)
-            }
-            if service.status != .enabled {
-                SMAppService.openSystemSettingsLoginItems()
-                throw InstallError.requiresApproval
-            }
         case .requiresApproval:
             SMAppService.openSystemSettingsLoginItems()
             throw InstallError.requiresApproval
-        case .notFound:
-            throw InstallError.notFound
+        case .notRegistered, .notFound:
+            // macOS 26: для daemon'а, которого BTM ещё не видел, статус может
+            // быть .notFound, а не .notRegistered — регистрируем в любом случае.
+            // .notFound здесь НЕ значит «plist потерян»: если бы его не было
+            // в бандле, register() ниже бросил бы соответствующую ошибку.
+            do {
+                try service.register()
+            } catch {
+                // Повторная регистрация существующей записи отвечает
+                // "Operation not permitted" — это не сбой, смотрим итоговый статус.
+                if service.status == .notFound {
+                    throw InstallError.failed(error.localizedDescription)
+                }
+            }
+            switch service.status {
+            case .enabled:
+                return
+            case .requiresApproval:
+                SMAppService.openSystemSettingsLoginItems()
+                throw InstallError.requiresApproval
+            case .notFound:
+                throw InstallError.notFound
+            default:
+                throw InstallError.failed("статус \(service.status.rawValue) после регистрации")
+            }
         @unknown default:
             throw InstallError.failed("неизвестный статус SMAppService")
         }
