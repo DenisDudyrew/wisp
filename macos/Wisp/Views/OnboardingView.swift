@@ -24,42 +24,39 @@ struct OnboardingView: View {
             }
             .padding(.bottom, 8)
 
-            TabView(selection: $page.animation(.easeInOut(duration: 0.25))) {
-                ForEach(slides.indices, id: \.self) { index in
-                    VStack(spacing: 0) {
-                        Image(systemName: slides[index].0)
-                            .font(.system(size: 40, weight: .regular))
-                            .foregroundStyle(Lime.acid)
-                            .frame(width: 96, height: 96)
-                            .background(
-                                Color(hex: 0x242D1B),
-                                in: RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                                    .strokeBorder(Color(hex: 0x536B32), lineWidth: 1)
-                            )
-                            .shadow(color: Lime.acid.opacity(0.12), radius: 25)
-                            .padding(.bottom, 24)
+            VStack(spacing: 0) {
+                Image(systemName: slides[page].0)
+                    .font(.system(size: 40, weight: .regular))
+                    .foregroundStyle(Lime.acid)
+                    .frame(width: 96, height: 96)
+                    .background(
+                        Color(hex: 0x242D1B),
+                        in: RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(Color(hex: 0x536B32), lineWidth: 1)
+                    )
+                    .shadow(color: Lime.acid.opacity(0.12), radius: 25)
+                    .padding(.bottom, 24)
 
-                        Text(slides[index].1)
-                            .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(Lime.text)
-                            .multilineTextAlignment(.center)
-                            .padding(.bottom, 10)
+                Text(slides[page].1)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(Lime.text)
+                    .multilineTextAlignment(.center)
+                    .padding(.bottom, 10)
 
-                        Text(slides[index].2)
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(Lime.textMuted)
-                            .multilineTextAlignment(.center)
-                            .lineSpacing(3)
-                            .frame(maxWidth: 280)
-                    }
-                    .tag(index)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                Text(slides[page].2)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(Lime.textMuted)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .frame(maxWidth: 280)
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .id(page)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            .animation(.easeInOut(duration: 0.25), value: page)
 
             VStack(spacing: 20) {
                 HStack(spacing: 8) {
