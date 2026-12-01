@@ -1,4 +1,6 @@
-use wisp_core::{parse_config, parse_subscription_content, singbox_full_config, singbox_smart_config};
+use wisp_core::{
+    parse_config, parse_subscription_content, singbox_full_config, singbox_smart_config,
+};
 
 #[test]
 fn vless_reality_ws() {
@@ -12,7 +14,10 @@ fn vless_reality_ws() {
     let out: serde_json::Value = serde_json::from_str(&cfg.singbox_outbound).unwrap();
     assert_eq!(out["type"], "vless");
     assert_eq!(out["uuid"], "b831381d-6324-4d53-ad4f-8cda48b30811");
-    assert_eq!(out["tls"]["reality"]["public_key"], "G0zkL2vJrS0sVN7W3cXy8hQ9mP1nT4wB6dF5uA2xC8g");
+    assert_eq!(
+        out["tls"]["reality"]["public_key"],
+        "G0zkL2vJrS0sVN7W3cXy8hQ9mP1nT4wB6dF5uA2xC8g"
+    );
     assert_eq!(out["tls"]["reality"]["short_id"], "6ba85179e30d4fc2");
     assert_eq!(out["tls"]["server_name"], "www.microsoft.com");
     assert_eq!(out["tls"]["utls"]["fingerprint"], "chrome");
@@ -23,7 +28,8 @@ fn vless_reality_ws() {
 
 #[test]
 fn vless_plain_tcp() {
-    let uri = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@1.2.3.4:443?security=none&type=tcp#plain";
+    let uri =
+        "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@1.2.3.4:443?security=none&type=tcp#plain";
     let cfg = parse_config(uri).unwrap();
     let out: serde_json::Value = serde_json::from_str(&cfg.singbox_outbound).unwrap();
     assert_eq!(out["type"], "vless");
@@ -34,7 +40,9 @@ fn vless_plain_tcp() {
 #[test]
 fn vmess_ws_tls() {
     // vmess:// base64 of JSON
-    let payload = base64_encode(r#"{"v":"2","ps":"Амстердам","add":"nl.example.com","port":"443","id":"23ad6b10-8d1a-40f7-8ad0-e3e35cd38297","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.nl.example.com","path":"/ray","tls":"tls","sni":"nl.example.com","alpn":"h2,http/1.1"}"#);
+    let payload = base64_encode(
+        r#"{"v":"2","ps":"Амстердам","add":"nl.example.com","port":"443","id":"23ad6b10-8d1a-40f7-8ad0-e3e35cd38297","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.nl.example.com","path":"/ray","tls":"tls","sni":"nl.example.com","alpn":"h2,http/1.1"}"#,
+    );
     let uri = format!("vmess://{payload}");
     let cfg = parse_config(&uri).expect("vmess should parse");
     assert_eq!(cfg.protocol, "VMess");
@@ -52,7 +60,8 @@ fn vmess_ws_tls() {
 
 #[test]
 fn trojan_basic() {
-    let uri = "trojan://p%40ssw0rd@tr.example.com:443?sni=tr.example.com&allowInsecure=0#trojan-node";
+    let uri =
+        "trojan://p%40ssw0rd@tr.example.com:443?sni=tr.example.com&allowInsecure=0#trojan-node";
     let cfg = parse_config(uri).unwrap();
     assert_eq!(cfg.protocol, "Trojan");
     let out: serde_json::Value = serde_json::from_str(&cfg.singbox_outbound).unwrap();
@@ -188,28 +197,58 @@ fn smart_config_generates_urltest_and_preserves_manual_selection() {
     let a = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@a.example.com:443?security=tls&sni=a.example.com#A";
     let b = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@b.example.com:443?security=tls&sni=b.example.com#B";
     let auto: serde_json::Value = serde_json::from_str(
-        &singbox_smart_config(vec![a.into(), b.into()], a.into(), "auto".into(), vec!["example.org".into()], vec!["example.net".into()], "utun".into()).unwrap()
-    ).unwrap();
+        &singbox_smart_config(
+            vec![a.into(), b.into()],
+            a.into(),
+            "auto".into(),
+            vec!["example.org".into()],
+            vec!["example.net".into()],
+            "utun".into(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     assert_eq!(auto["route"]["final"], "wisp-auto");
     assert_eq!(auto["outbounds"][2]["type"], "urltest");
-    assert_eq!(auto["outbounds"][2]["outbounds"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        auto["outbounds"][2]["outbounds"].as_array().unwrap().len(),
+        2
+    );
     assert_eq!(auto["outbounds"][2]["interrupt_exist_connections"], true);
     assert_eq!(auto["route"]["rules"][2]["domain_suffix"][0], "example.org");
     assert_eq!(auto["route"]["rules"][2]["outbound"], "direct");
     assert_eq!(auto["route"]["rules"][3]["outbound"], "wisp-auto");
 
     let manual: serde_json::Value = serde_json::from_str(
-        &singbox_smart_config(vec![a.into(), b.into()], b.into(), "manual".into(), vec![], vec![], "utun".into()).unwrap()
-    ).unwrap();
+        &singbox_smart_config(
+            vec![a.into(), b.into()],
+            b.into(),
+            "manual".into(),
+            vec![],
+            vec![],
+            "utun".into(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     assert_eq!(manual["route"]["final"], parse_config(b).unwrap().id);
-    assert!(manual["outbounds"].as_array().unwrap().iter().all(|o| o["type"] != "urltest"));
+    assert!(manual["outbounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|o| o["type"] != "urltest"));
 }
 
 #[test]
 fn smart_config_rejects_malformed_route_domains() {
     let node = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@a.example.com:443?security=tls&sni=a.example.com#A";
     let result = singbox_smart_config(
-        vec![node.into()], node.into(), "auto".into(), vec!["bad..domain".into()], vec![], "utun".into()
+        vec![node.into()],
+        node.into(),
+        "auto".into(),
+        vec!["bad..domain".into()],
+        vec![],
+        "utun".into(),
     );
     assert!(result.is_err());
 }

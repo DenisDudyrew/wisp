@@ -14,7 +14,7 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
 
     // MARK: - Tun
 
-    func openTun(_ options: LibboxTunOptions?) throws -> Int32 {
+    func openTun(_ options: (any LibboxTunOptionsProtocol)?, ret0_: UnsafeMutablePointer<Int32>?) throws {
         guard let provider, let options else {
             throw NSError(domain: "WispTunnel", code: 10, userInfo: [
                 NSLocalizedDescriptionKey: "tun: no provider/options",
@@ -24,10 +24,9 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "172.19.0.2")
         settings.mtu = NSNumber(value: options.getMTU())
 
-        if options.getInet4Address().hasNext() {
+        if let it = options.getInet4Address(), it.hasNext() {
             var addresses: [String] = []
             var masks: [String] = []
-            let it = options.getInet4Address()
             while it.hasNext() {
                 guard let prefix = it.next() else { break }
                 addresses.append(prefix.address())
@@ -35,29 +34,36 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
             }
             let v4 = NEIPv4Settings(addresses: addresses, subnetMasks: masks)
             var routes: [NEIPv4Route] = []
-            let routeIt = options.getInet4RouteAddress()
-            while routeIt.hasNext() {
-                guard let prefix = routeIt.next() else { break }
-                routes.append(NEIPv4Route(
-                    destinationAddress: prefix.address(),
-                    subnetMask: prefix.mask()
-                ))
+            if let routeIt = options.getInet4RouteAddress() {
+                while routeIt.hasNext() {
+                    guard let prefix = routeIt.next() else { break }
+                    routes.append(NEIPv4Route(
+                        destinationAddress: prefix.address(),
+                        subnetMask: prefix.mask()
+                    ))
+                }
             }
             v4.includedRoutes = routes.isEmpty ? [.default()] : routes
             settings.ipv4Settings = v4
         }
 
-        if options.getInet6Address().hasNext() {
+        if let it = options.getInet6Address(), it.hasNext() {
             var addresses: [String] = []
             var prefixes: [NSNumber] = []
-            let it = options.getInet6Address()
             while it.hasNext() {
                 guard let prefix = it.next() else { break }
                 addresses.append(prefix.address())
                 prefixes.append(NSNumber(value: prefix.prefix()))
             }
             let v6 = NEIPv6Settings(addresses: addresses, networkPrefixLengths: prefixes)
-            v6.includedRoutes = [.default()]
+            var routes: [NEIPv6Route] = []
+            if let routeIt = options.getInet6RouteAddress() {
+                while routeIt.hasNext() {
+                    guard let prefix = routeIt.next() else { break }
+                    routes.append(NEIPv6Route(destinationAddress: prefix.address(), networkPrefixLength: NSNumber(value: prefix.prefix())))
+                }
+            }
+            v6.includedRoutes = routes.isEmpty ? [.default()] : routes
             settings.ipv6Settings = v6
         }
 
@@ -83,14 +89,14 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
                 NSLocalizedDescriptionKey: "tun: no packetFlow fd",
             ])
         }
-        return fd
+        ret0_?.pointee = fd
     }
 
     // MARK: - Network (минимум для macOS)
 
-    func usePlatformAutoDetectInterfaceControl() -> Bool { true }
+    func usePlatformAutoDetectControl() -> Bool { true }
 
-    func autoDetectInterfaceControl(_ fd: Int32) throws {
+    func autoDetectControl(_ fd: Int32) throws {
         // На macOS sing-box сам биндится к default interface.
     }
 
@@ -99,16 +105,12 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
     func includeAllNetworks() -> Bool { false }
 
     func readWIFIState() -> LibboxWIFIState {
-        LibboxWIFIState("", wifiBSSID: "")
+        LibboxWIFIState("", wifiBSSID: "")!
     }
 
     func clearDNSCache() {}
 
-    func localDNSTransport() throws -> LibboxLocalDNSTransport {
-        throw NSError(domain: "WispTunnel", code: 12, userInfo: [
-            NSLocalizedDescriptionKey: "no platform DNS transport",
-        ])
-    }
+    func localDNSTransport() -> (any LibboxLocalDNSTransportProtocol)? { nil }
 
     func findConnectionOwner(_ ipProtocol: Int32, sourceAddress: String?, sourcePort: Int32,
                              destinationAddress: String?, destinationPort: Int32) throws -> LibboxConnectionOwner {
@@ -117,13 +119,13 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
         ])
     }
 
-    func startDefaultInterfaceMonitor(_ listener: LibboxInterfaceUpdateListener?) throws {
+    func startDefaultInterfaceMonitor(_ listener: (any LibboxInterfaceUpdateListenerProtocol)?) throws {
         // TODO(этап 2): мониторинг смены сети для auto-failover
     }
 
-    func closeDefaultInterfaceMonitor(_ listener: LibboxInterfaceUpdateListener?) throws {}
+    func closeDefaultInterfaceMonitor(_ listener: (any LibboxInterfaceUpdateListenerProtocol)?) throws {}
 
-    func getInterfaces() throws -> LibboxNetworkInterfaceIterator {
+    func getInterfaces() throws -> any LibboxNetworkInterfaceIteratorProtocol {
         throw NSError(domain: "WispTunnel", code: 14, userInfo: [
             NSLocalizedDescriptionKey: "interface list unsupported",
         ])
@@ -133,15 +135,15 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
 
     // MARK: - Notifications
 
-    func sendNotification(_ notification: LibboxNotification?) throws {}
+    func send(_ notification: LibboxNotification?) throws {}
 
     func cancelNotification(_ identifier: String?, typeID: Int32) throws {}
 
     // MARK: - Neighbor / shell / bridge — не используем
 
-    func startNeighborMonitor(_ listener: LibboxNeighborUpdateListener?) throws {}
+    func startNeighborMonitor(_ listener: (any LibboxNeighborUpdateListenerProtocol)?) throws {}
 
-    func closeNeighborMonitor(_ listener: LibboxNeighborUpdateListener?) throws {}
+    func closeNeighborMonitor(_ listener: (any LibboxNeighborUpdateListenerProtocol)?) throws {}
 
     func usePlatformShell() -> Bool { false }
 
@@ -150,8 +152,8 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
     }
 
     func openShellSession(_ user: LibboxPlatformUser?, command: String?,
-                          environ: LibboxStringIterator?, term: String?,
-                          rows: Int32, cols: Int32) throws -> LibboxShellSession {
+                          environ: (any LibboxStringIteratorProtocol)?, term: String?,
+                          rows: Int32, cols: Int32) throws -> any LibboxShellSessionProtocol {
         throw NSError(domain: "WispTunnel", code: 16)
     }
 
@@ -159,19 +161,21 @@ final class ExtensionPlatformInterface: NSObject, LibboxPlatformInterfaceProtoco
         throw NSError(domain: "WispTunnel", code: 17)
     }
 
-    func lookupSFTPServer() throws -> String {
-        throw NSError(domain: "WispTunnel", code: 18)
+    func lookupSFTPServer(_ error: NSErrorPointer) -> String {
+        error?.pointee = NSError(domain: "WispTunnel", code: 18)
+        return ""
     }
 
-    func readSystemSSHHostKey() throws -> String {
-        throw NSError(domain: "WispTunnel", code: 19)
+    func readSystemSSHHostKey(_ error: NSErrorPointer) -> String {
+        error?.pointee = NSError(domain: "WispTunnel", code: 19)
+        return ""
     }
 
     func tailscaleHostname() -> String { "" }
 
     func usePlatformBridge() -> Bool { false }
 
-    func createBridge(_ options: LibboxBridgeOptions?) throws -> LibboxBridgeSession {
+    func createBridge(_ options: LibboxBridgeOptions?) throws -> any LibboxBridgeSessionProtocol {
         throw NSError(domain: "WispTunnel", code: 20)
     }
 }

@@ -24,9 +24,7 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
     };
 
     let (plugin, plugin_opts) = plugin_raw
-        .and_then(|q| {
-            q.split('&').find_map(|pair| pair.strip_prefix("plugin="))
-        })
+        .and_then(|q| q.split('&').find_map(|pair| pair.strip_prefix("plugin=")))
         .map(|raw| {
             let decoded = pct_decode(raw);
             match decoded.split_once(';') {

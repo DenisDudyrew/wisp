@@ -25,10 +25,9 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
                 .unwrap_or_default();
             if security == "reality" {
                 tls.reality = Some(RealityParams {
-                    public_key: q
-                        .get("pbk")
-                        .cloned()
-                        .ok_or_else(|| WispError::InvalidUri("vless reality: missing pbk".into()))?,
+                    public_key: q.get("pbk").cloned().ok_or_else(|| {
+                        WispError::InvalidUri("vless reality: missing pbk".into())
+                    })?,
                     short_id: q.get("sid").cloned().filter(|s| !s.is_empty()),
                 });
             }

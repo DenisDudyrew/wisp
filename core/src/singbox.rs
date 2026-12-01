@@ -168,7 +168,14 @@ fn insert_transport(out: &mut Map<String, Value>, tr: &Transport) {
 /// Full minimal sing-box config: tun inbound + the given outbound + direct/block.
 /// Used by the NetworkExtension to boot libbox with one chosen config.
 pub fn full_config_json(cfg: &Config, tun_name: &str) -> Value {
-    smart_config_json(std::slice::from_ref(cfg), Some(&cfg.raw_uri), "manual", &[], &[], tun_name)
+    smart_config_json(
+        std::slice::from_ref(cfg),
+        Some(&cfg.raw_uri),
+        "manual",
+        &[],
+        &[],
+        tun_name,
+    )
 }
 
 /// Build one tunnel with sing-box's URL-test group over every imported node.
@@ -210,13 +217,25 @@ pub fn smart_config_json(
         json!({ "action": "sniff" }),
         json!({ "protocol": "dns", "action": "hijack-dns" }),
     ];
-    let direct_domains: Vec<&str> = direct_domains.iter().map(|d| d.trim().trim_start_matches('.')).filter(|d| !d.is_empty()).collect();
-    let proxy_domains: Vec<&str> = proxy_domains.iter().map(|d| d.trim().trim_start_matches('.')).filter(|d| !d.is_empty()).collect();
+    let direct_domains: Vec<&str> = direct_domains
+        .iter()
+        .map(|d| d.trim().trim_start_matches('.'))
+        .filter(|d| !d.is_empty())
+        .collect();
+    let proxy_domains: Vec<&str> = proxy_domains
+        .iter()
+        .map(|d| d.trim().trim_start_matches('.'))
+        .filter(|d| !d.is_empty())
+        .collect();
     if !direct_domains.is_empty() {
-        rules.push(json!({ "domain_suffix": direct_domains, "action": "route", "outbound": "direct" }));
+        rules.push(
+            json!({ "domain_suffix": direct_domains, "action": "route", "outbound": "direct" }),
+        );
     }
     if !proxy_domains.is_empty() {
-        rules.push(json!({ "domain_suffix": proxy_domains, "action": "route", "outbound": final_tag }));
+        rules.push(
+            json!({ "domain_suffix": proxy_domains, "action": "route", "outbound": final_tag }),
+        );
     }
 
     json!({

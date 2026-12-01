@@ -100,7 +100,13 @@ pub fn singbox_smart_config(
 fn normalize_route_domains(domains: Vec<String>) -> Result<Vec<String>, WispError> {
     domains
         .into_iter()
-        .map(|domain| domain.trim().trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase())
+        .map(|domain| {
+            domain
+                .trim()
+                .trim_start_matches('.')
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+        })
         .filter(|domain| !domain.is_empty())
         .map(|domain| {
             let valid = domain.len() <= 253
@@ -109,7 +115,9 @@ fn normalize_route_domains(domains: Vec<String>) -> Result<Vec<String>, WispErro
                         && label.len() <= 63
                         && label.as_bytes()[0].is_ascii_alphanumeric()
                         && label.as_bytes()[label.len() - 1].is_ascii_alphanumeric()
-                        && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 });
             if valid {
                 Ok(domain)

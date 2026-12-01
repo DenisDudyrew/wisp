@@ -32,7 +32,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         )
 
         let paths = FilePath.shared(appGroup: SharedConfig.appGroup)
-        let setupOptions = LibboxNewSetupOptions()!
+        let setupOptions = LibboxSetupOptions()
         setupOptions.basePath = paths.base.path
         setupOptions.workingPath = paths.working.path
         setupOptions.tempPath = paths.temp.path
@@ -84,8 +84,8 @@ extension PacketTunnelProvider: LibboxCommandServerHandlerProtocol {
         NSLog("[libbox] %@", message ?? "")
     }
 
-    func connectSSHAgent() -> Int32 {
-        -1
+    func connectSSHAgent(_ ret0_: UnsafeMutablePointer<Int32>?) throws {
+        ret0_?.pointee = -1
     }
 }
 

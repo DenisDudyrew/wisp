@@ -30,10 +30,7 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
         kind: ConfigKind::Hysteria2(Hysteria2Config {
             password,
             obfs: q.get("obfs").cloned().filter(|s| !s.is_empty()),
-            obfs_password: q
-                .get("obfs-password")
-                .cloned()
-                .filter(|s| !s.is_empty()),
+            obfs_password: q.get("obfs-password").cloned().filter(|s| !s.is_empty()),
             tls,
             up_mbps: q.get("upmbps").and_then(|v| v.parse().ok()),
             down_mbps: q.get("downmbps").and_then(|v| v.parse().ok()),

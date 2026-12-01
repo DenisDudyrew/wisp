@@ -40,10 +40,7 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
                 .get("congestion_control")
                 .cloned()
                 .filter(|s| !s.is_empty()),
-            udp_relay_mode: q
-                .get("udp_relay_mode")
-                .cloned()
-                .filter(|s| !s.is_empty()),
+            udp_relay_mode: q.get("udp_relay_mode").cloned().filter(|s| !s.is_empty()),
             tls,
         }),
     })
