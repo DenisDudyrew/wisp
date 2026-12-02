@@ -45,6 +45,7 @@ Windows и Android не входят в объём версии 1. Их полн
 ## Проверки, зафиксированные в проекте
 
 - Локально повторно прошли 22 Rust-теста (`cargo test --locked`) и Swift parsing.
+- 2026-12-02: локальный прогон релизного pipeline на этой машине (macOS, Xcode 27.2): 22 Rust-теста ✓, SubscriptionFetcher policy-тесты ✓, Release build arm64 ✓, ad-hoc подпись + `codesign --verify --deep --strict` ✓, тестовый `pkgbuild` с payload-проверкой ✓. Попутно исправлены четыре дефекта CI (setup-android@v3, путь sdkmanager, тег rust-toolchain, AppleDouble-проверка payload) и убран падающий шаг `go-licenses check/save`. Удалённая проверка — PR #10.
 - Успешно собран чистый macOS arm64 Release build после добавления DNS-pinned subscription fetcher; временный bundle прошёл ad-hoc подпись и `codesign --verify --deep --strict`. Это не установка PKG и не runtime-проверка туннеля.
 - Subscription-fetcher policy checks прошли: диапазоны IPv4/IPv6, localhost DNS, HTTPS-only URL и same-origin redirect. Проверена конфигурация системного curl с `--resolve`; live-запрос к подписке не запускался.
 - YAML workflow, plist, shell-синтаксис и `git diff --check` прошли проверку. Лицензия sing-box попала в ожидаемую папку bundle в packaging smoke-test.
