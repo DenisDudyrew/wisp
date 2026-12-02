@@ -83,13 +83,23 @@ struct ConnectView: View {
                         .rotationEffect(.degrees(spin ? 360 : 0))
                         .frame(width: 176, height: 176)
                 }
-                Image(systemName: "power")
-                    .font(.system(size: 56, weight: .semibold))
-                    .foregroundStyle(on ? Lime.acidDeep : Lime.acid)
-                    .shadow(color: on ? .clear : Lime.acid.opacity(0.45), radius: 12)
+                if busy {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(Lime.acid)
+                        .scaleEffect(2.4)
+                        .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                } else {
+                    Image(systemName: "power")
+                        .font(.system(size: 56, weight: .semibold))
+                        .foregroundStyle(on ? Lime.acidDeep : Lime.acid)
+                        .shadow(color: on ? .clear : Lime.acid.opacity(0.45), radius: 12)
+                        .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                }
             }
             .frame(width: 260, height: 260)
             .contentShape(Circle())
+            .animation(.easeInOut(duration: 0.25), value: busy)
         }
         .buttonStyle(.plain)
         .disabled(busy)

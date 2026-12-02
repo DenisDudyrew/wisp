@@ -55,6 +55,15 @@ final class AppState: ObservableObject {
             .filter { $0 == .off }
             .sink { [weak self] _ in self?.refreshPings() }
             .store(in: &cancellables)
+        // Пробрасываем изменения состояния VPN и статистики наружу: SwiftUI
+        // перерисовывает ConnectView только по objectWillChange AppState, а без
+        // этого тап по кнопке не обновлял UI до следующего внешнего события.
+        vpn.$state
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        stats.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         vpn.$state
             .sink { [weak self] state in
                 if state == .on {
