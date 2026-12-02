@@ -1,4 +1,5 @@
 mod error;
+mod limits;
 mod model;
 mod parse;
 mod singbox;
@@ -74,6 +75,23 @@ pub fn singbox_smart_config(
 ) -> Result<String, WispError> {
     if raw_uris.is_empty() {
         return Err(WispError::InvalidUri("no proxy profiles".into()));
+    }
+    if raw_uris.len() > limits::MAX_SUBSCRIPTION_PROFILES {
+        return Err(WispError::TooManyProfiles);
+    }
+    let payload_bytes = raw_uris
+        .iter()
+        .map(|raw| raw.len())
+        .chain(direct_domains.iter().map(|domain| domain.len()))
+        .chain(proxy_domains.iter().map(|domain| domain.len()))
+        .fold(0usize, |total, length| total.saturating_add(length));
+    if payload_bytes > limits::MAX_SUBSCRIPTION_BYTES {
+        return Err(WispError::InputTooLarge);
+    }
+    if direct_domains.len() > limits::MAX_ROUTE_DOMAINS
+        || proxy_domains.len() > limits::MAX_ROUTE_DOMAINS
+    {
+        return Err(WispError::TooManyRouteDomains);
     }
     let parsed = raw_uris
         .iter()

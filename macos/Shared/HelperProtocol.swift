@@ -2,7 +2,10 @@ import Foundation
 
 /// Mach-сервис privileged helper'а (launchd daemon, root).
 /// Должен совпадать с Label в plist нового Wisp helper'а.
-let kWispHelperMachService = "com.denisdudyrew.wisp.helper.v2"
+// Bump when the helper protocol or registered executable path changes so a
+// previously installed launchd job cannot keep serving an older implementation.
+let kWispHelperMachService = "com.denisdudyrew.wisp.helper.v5"
+let kWispHelperBundleId = "com.denisdudyrew.wisp.helper.v5"
 
 /// Bundle id основного приложения: helper принимает XPC-соединения только от него.
 let kWispAppBundleId = "com.denisdudyrew.wisp.app"
@@ -11,13 +14,15 @@ let kWispAppBundleId = "com.denisdudyrew.wisp.app"
 /// Все типы — property-list совместимые (String/Date/Bool/NSDictionary).
 @objc(WispHelperProtocol)
 protocol WispHelperProtocol {
-    /// Записывает sing-box конфиг и запускает туннель.
-    /// reply: error == nil — успех, startedAt — момент запуска ядра.
-    func startTunnel(_ configJSON: String, withReply reply: @escaping (String?, Date?) -> Void)
+    /// Принимает только пользовательские параметры, сам собирает и проверяет
+    /// sing-box конфиг, затем запускает туннель. Конфиг от приложения не доверяем.
+    func startTunnel(_ rawURIs: [String], selectedRawURI: String, mode: String,
+                     directDomains: [String], proxyDomains: [String],
+                     withReply reply: @escaping (String?, Date?, String?) -> Void)
 
     /// Останавливает туннель (SIGTERM sing-box — маршруты и utun убираются ядром).
     func stopTunnel(withReply reply: @escaping (String?) -> Void)
 
-    /// Текущее состояние: ["running": Bool, "startedAt": Date?, "lastError": String?].
+    /// Состояние и токен локального API доступны только XPC-клиенту Wisp.
     func status(withReply reply: @escaping (NSDictionary) -> Void)
 }

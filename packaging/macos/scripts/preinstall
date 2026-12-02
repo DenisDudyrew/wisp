@@ -1,0 +1,33 @@
+#!/bin/bash
+set -euo pipefail
+
+ACTIVE_CONFIG="/Library/Application Support/Wisp/active-config.json"
+
+# The config exists only while sing-box owns the TUN routes. Never replace the
+# helper or bundle while a tunnel is active; tell the user to disconnect first.
+if [[ -e "$ACTIVE_CONFIG" ]]; then
+  echo "Wisp tunnel state is present. Disconnect Wisp and retry the installation." >&2
+  exit 1
+fi
+
+# Stop only known Wisp helper versions before replacing their shared app-bundle
+# path. The active-config check above guarantees Wisp has no tracked tunnel.
+# No process or service belonging to another VPN is inspected or stopped.
+for LABEL in \
+  com.denisdudyrew.wisp.helper.v2 \
+  com.denisdudyrew.wisp.helper.v4 \
+  com.denisdudyrew.wisp.helper.v5; do
+  if /bin/launchctl print "system/$LABEL" >/dev/null 2>&1; then
+    /bin/launchctl bootout "system/$LABEL"
+  fi
+done
+
+# Older builds embedded their SMAppService plist in the same app bundle. Remove
+# only that known Wisp plist so it cannot be rediscovered after the upgrade.
+LEGACY_PLIST="/Applications/Wisp.app/Contents/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.plist"
+if [[ -f "$LEGACY_PLIST" ]]; then
+  /bin/rm -f "$LEGACY_PLIST"
+  /bin/rmdir "/Applications/Wisp.app/Contents/Library/LaunchDaemons" 2>/dev/null || true
+fi
+
+exit 0

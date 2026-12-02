@@ -2,10 +2,9 @@ import Foundation
 
 /// Управление VPN-туннелем через privileged helper (launchd daemon + sing-box CLI).
 ///
-/// NetworkExtension осознанно не используется: entitlement packet-tunnel-provider
-/// требует платный Apple Developer Program и provisioning profile, что несовместимо
-/// с опенсорс-раздачей ad-hoc DMG. Вместо этого — подход Clash Verge / v2rayN:
-/// root-daemon запускает sing-box, который сам поднимает utun и маршруты (auto_route).
+/// NetworkExtension не используется: системный PKG устанавливает root-owned
+/// launchd helper, который запускает sing-box и его TUN-маршруты. Это позволяет
+/// распространять исходники и ad-hoc сборки без покупки Apple Developer аккаунта.
 ///
 /// Публичный API (state / connectedAt / connect / disconnect / toggle) не изменился
 /// относительно NE-версии — UI не тронут.
@@ -27,6 +26,7 @@ final class VPNManager: ObservableObject {
         }
     }
     @Published private(set) var connectedAt: Date?
+    private(set) var clashAPIToken: String?
 
     private let helper = HelperClient()
     private var pollTask: Task<Void, Never>?
@@ -61,10 +61,24 @@ final class VPNManager: ObservableObject {
         state = .connecting
         do {
             try HelperInstaller.shared.ensureRegistered()
-            let configJSON = try buildSmartConfig(selectedConfigId: configId)
-            connectedAt = try await helper.start(configJSON: configJSON)
+            let rawURIs = ConfigStore.shared.allRawUris()
+            let mode = defaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "auto"
+            let directDomains = (defaults.string(forKey: SharedConfig.DefaultsKey.directDomains) ?? "")
+                .split(whereSeparator: \.isNewline).map(String.init)
+            let proxyDomains = (defaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? "")
+                .split(whereSeparator: \.isNewline).map(String.init)
+            let result = try await helper.start(
+                rawURIs: rawURIs,
+                selectedRawURI: ConfigStore.shared.rawUri(for: configId) ?? "",
+                mode: mode,
+                directDomains: directDomains,
+                proxyDomains: proxyDomains
+            )
+            clashAPIToken = result.apiToken
+            connectedAt = result.startedAt
             state = .on
         } catch {
+            clashAPIToken = nil
             state = .error(error.localizedDescription)
         }
     }
@@ -78,10 +92,12 @@ final class VPNManager: ObservableObject {
             do {
                 try await helper.stop()
             } catch {
+                clashAPIToken = nil
                 state = .error(error.localizedDescription)
                 return
             }
             state = .off
+            clashAPIToken = nil
         }
     }
 
@@ -93,31 +109,6 @@ final class VPNManager: ObservableObject {
         }
     }
 
-    /// Конфиг sing-box: urltest-группа по всем точкам в авто-режимах,
-    /// либо выбранная точка в ручном. Та же логика, что была в PacketTunnelProvider.
-    private func buildSmartConfig(selectedConfigId: String) throws -> String {
-        let defaults = SharedConfig.sharedDefaults
-        guard let rawUri = ConfigStore.shared.rawUri(for: selectedConfigId) else {
-            throw NSError(domain: "Wisp", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Сначала добавь и выбери точку",
-            ])
-        }
-        let mode = defaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "auto"
-        let directDomains = (defaults.string(forKey: SharedConfig.DefaultsKey.directDomains) ?? "")
-            .split(whereSeparator: \.isNewline).map(String.init)
-        let proxyDomains = (defaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? "")
-            .split(whereSeparator: \.isNewline).map(String.init)
-        return try singboxSmartConfig(
-            rawUris: ConfigStore.shared.allRawUris(),
-            selectedRawUri: rawUri,
-            mode: mode,
-            directDomains: directDomains,
-            proxyDomains: proxyDomains,
-            // sing-box requires a numbered utun interface name on macOS.
-            tunName: "utun9"
-        )
-    }
-
     /// Подтягивает состояние из helper'а: туннель мог остаться запущенным
     /// между запусками приложения или упасть сам.
     private func syncFromHelper() async {
@@ -126,9 +117,12 @@ final class VPNManager: ObservableObject {
         case (true, .off), (true, .error):
             state = .on
             connectedAt = status.startedAt ?? Date()
+            clashAPIToken = status.apiToken
         case (true, .on):
             if connectedAt == nil { connectedAt = status.startedAt }
+            clashAPIToken = status.apiToken
         case (false, .on), (false, .connecting):
+            clashAPIToken = nil
             if let lastError = status.lastError {
                 state = .error(lastError)
             } else {

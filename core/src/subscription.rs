@@ -5,6 +5,9 @@ use crate::parse::parse_uri;
 /// Parse subscription content: either a plain newline-separated list of URIs,
 /// or a base64 blob of such a list (the de-facto standard for v2ray subs).
 pub fn parse_subscription(content: &str) -> Result<Vec<Config>, WispError> {
+    if content.len() > crate::limits::MAX_SUBSCRIPTION_BYTES {
+        return Err(WispError::InputTooLarge);
+    }
     let trimmed = content.trim();
     if trimmed.is_empty() {
         return Err(WispError::EmptySubscription);
@@ -18,6 +21,9 @@ pub fn parse_subscription(content: &str) -> Result<Vec<Config>, WispError> {
             Err(_) => trimmed.to_string(), // maybe plain text with garbage; try as-is
         }
     };
+    if text.len() > crate::limits::MAX_SUBSCRIPTION_BYTES {
+        return Err(WispError::InputTooLarge);
+    }
 
     let mut configs = Vec::new();
     for line in text.lines() {
@@ -26,6 +32,9 @@ pub fn parse_subscription(content: &str) -> Result<Vec<Config>, WispError> {
             continue;
         }
         if let Ok(cfg) = parse_uri(line) {
+            if configs.len() == crate::limits::MAX_SUBSCRIPTION_PROFILES {
+                return Err(WispError::TooManyProfiles);
+            }
             configs.push(cfg);
         }
     }

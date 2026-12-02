@@ -1,54 +1,64 @@
-# Статус планов Wisp (macOS)
+# Реализация и проверки
 
-Обновлено: 2026-12-01.
+Обновлено: 2026-12-02. Сводный статус — в [STATUS.md](STATUS.md); модель угроз — в [SECURITY.md](SECURITY.md); последовательность работ до релиза — в [PLAN.md](PLAN.md).
 
-## Изменение архитектуры туннеля (2026-12-01)
+## Rust-ядро
 
-NetworkExtension (app extension, `packet-tunnel-provider`) заменён на **privileged helper + sing-box CLI**:
+- Поддерживаемые ссылки: VLESS (включая Reality), VMess, Trojan, Shadowsocks, Hysteria2/Hy2 и TUIC.
+- Поддерживаются списки share-URI в plain-тексте или Base64.
+- Генерируется конфигурация sing-box с TUN, DNS, правилами доменов, Clash API и автоматической `urltest`-группой.
+- Парсеры и сериализация используются через UniFFI в Swift и Kotlin; Windows вызывает ядро через CLI.
+- В последнем локальном прогоне прошли 22 теста `wisp-core`.
 
-- Entitlement `packet-tunnel-provider` выдаётся только через provisioning profile платного Apple Developer Program ($99/год). Ad-hoc подписанный NE-провайдер не запускается: приложение открывается, но `NETunnelProviderManager` отклоняет конфигурацию. Прежняя схема раздачи (ad-hoc DMG + `xattr -cr`) была с ней несовместима.
-- Теперь: приложение регистрирует launchd daemon через `SMAppService.daemon` (одно одобрение в Системных настройках → «Объекты входа и расширения»), daemon от root запускает `sing-box run` с конфигом, где `tun` inbound (`auto_route`, `strict_route`) сам создаёт utun. Управление — XPC по Mach service `com.denisdudyrew.wisp.helper`, helper принимает только клиентов с bundle id `com.denisdudyrew.wisp.app`.
-- Тот же подход используют Clash Verge и v2rayN на macOS; Happ и официальный sing-box (SFM) идут через NetworkExtension, потому что у них оплаченный аккаунт и Developer ID.
-- Удалено: таргет `WispTunnel`, App Group, Keychain access group, зависимость от `Libbox.xcframework` (скрипт `build-libbox.sh` оставлен как legacy для Android).
-- Публичный API `VPNManager` (`state`, `connectedAt`, `connect/disconnect/toggle`) не изменился — UI не тронут.
+## macOS
 
-## Этап 1 — подключение
+Реализованы SwiftUI-приложение, меню строки состояния, импорт URI и HTTPS-подписок, хранилище, настройки выбора, доменные правила, привилегированный helper, XPC-клиент, запуск sing-box, Clash API и статистика.
 
-- Импорт одного URI и HTTP(S)-подписок, хранение URI в JSON-файлах `~/Library/Application Support/Wisp/` с правами 0600 (Keychain заменён на файл: при ad-hoc подписи cdhash меняется каждую сборку, и macOS спрашивала пароль связки по каждой из ~40 записей после каждого обновления — как у v2rayN/Clash Verge), автообновление подписки раз в 12 часов.
-- Ручной выбор точки, запуск и остановка туннеля через privileged helper (sing-box CLI от root, TUN/utun).
-- Статистика скорости загрузки/отдачи подключена к UI через Clash API sing-box (см. Этап 3).
+Уровень защиты, отражённый в текущем коде:
 
-## Этап 2 — Smart Engine
+- пользовательские данные хранятся в закрытом каталоге; активные конфиги и логи helper доступны root;
+- XPC передаёт ограниченные параметры профиля; privileged helper генерирует конфиг Rust-ядром и проверяет результат до запуска;
+- локальный Clash API получает случайный токен на запуск;
+- загрузка подписок ограничена по объёму/числу профилей; все DNS-ответы проверяются на публичную маршрутизируемость, а системный curl закрепляет каждый HTTPS-запрос за проверенным IP с исходным TLS hostname. Прокси отключён, редиректы только same-origin и повторно разрешаются/проверяются;
+- Rust API ограничивает ссылку 64 КиБ, импорт 4 МиБ и подписку 512 профилями; Swift helper применяет лимиты payload/profile до сборки root-конфига;
+- история качества хранит до 72 измерений на точку, не сохраняя исходные URI и endpoints.
 
-- Режимы «Авто», «Скорость», «Стабильность» и «Вручную».
-- В автоматических режимах sing-box получает все импортированные профили; его `urltest` выполняет HTTPS-пробы через прокси параллельно, выбирает профиль, повторяет проверки и переключает активные соединения.
-- Скорость меняет порог переключения; стабильность увеличивает порог и интервал повторной проверки.
-- Пока нет отдельной модели jitter/времени суток и сохранённой между запусками истории качества. UI показывает измеренную задержку точек (см. Этап 3).
+Это не завершённый аудит безопасности. Ad-hoc подпись не подтверждает издателя, а PKG не notarized. Релизный PKG кладёт приложение и helper в root-owned расположения; XPC принимает только приложение из `/Applications/Wisp.app`. Сценарий установки/обновления и этот XPC-контракт ещё нужно подтвердить на чистой системе. Реальное обновление HTTPS-подписки с DNS pinning и разрешёнными/запрещёнными редиректами также требует живой проверки.
 
-## Этап 3 — UX
+## Smart Engine
 
-- UI приведён к эталонному прототипу `design-prototype`: Lime-тема, большая кнопка подключения со свечением и кольцами сканирования, статус-строка с шагами проб, строки точек с чипом протокола и пинг-барами, кастомный сегмент режимов, тосты, онбординг в стиле прототипа.
-- UI показывает измеренную задержку точек: прямой TCP-пробник (`LatencyProbe`) меряет время TCP-handshake до сервера (без учёта прокси-пути), значения обновляются при выключенном туннеле.
-- Статистика ↓/↑ и аптайм: ядро включает в конфиге sing-box Clash API (`experimental.clash_api`, `127.0.0.1:19090`, только localhost); приложение читает `ws /traffic` (скорость с переподключением) и `GET /proxies` раз в 5с (живая задержка активного профиля из `urltest`-группы `wisp-auto`, fallback — выбранная вручную точка). Аптайм — из времени запуска, которое возвращает helper по XPC. Панель из трёх ячеек (↓, ↑, в сети) показывается при подключении, как в прототипе.
-- При первом запуске показывается знакомство из трёх шагов.
-- Haptics и Android виджеты не относятся к macOS-сборке.
+- Автоматический выбор выполняет `urltest` sing-box с HTTPS-пробами через узлы и переключением активных соединений.
+- Режимы меняют tolerance и интервал повторных проб.
+- При выключенном туннеле `LatencyProbe` измеряет прямой TCP-handshake до узла. Это не задержка полного прокси-маршрута.
+- `QualityHistoryStore` сохраняет недавние результаты, а `AppState` использует скор для выбора/сортировки точки в интерфейсе. Эта оценка пока не управляет выбором внутри `urltest`.
+- Зафиксирован отдельный smoke-тест sing-box: рабочая точка выбрана, HTTPS-запрос вернул 200. Это не заменяет тест на чистой системе и для разных сетей.
 
-## Этап 4 — маршруты и beta
+## Прототипы v2
 
-- Настраиваемые доменные правила: направить домен напрямую или принудительно через VPN. Изменения применяются при следующем подключении.
-- Per-app маршруты недоступны: sing-box без NetworkExtension на macOS не определяет владельца соединения.
-- Workflow `.github/workflows/macos.yml` собирает arm64 приложение и DMG, загружает артефакт в GitHub Actions.
-- Решение по раздаче: проект опенсорс, распространение через GitHub релизы без App Store. Подпись ad-hoc в CI, notarization не требуется; пользователям — инструкция «Правый клик → Открыть» или `xattr -cr /Applications/Wisp.app`. С переходом на helper эта схема становится полностью рабочей: ограниченных entitlements в проекте не осталось, платный Apple Developer аккаунт не нужен.
-- В menu bar есть ссылка «Вопрос или отзыв», открывающая форму GitHub Issues.
+- Android: UI импортирует профили, шифрует локальные данные ключом Android Keystore и формирует конфигурацию. Реального VPN-туннеля нет.
+- Windows: WPF-клиент использует Rust CLI, DPAPI, `sing-box check` и sing-box с TUN. Процесс приложения требует повышения прав; runtime-проверка на чистой Windows-системе не зафиксирована.
 
-## Проверки
+## CI и сборки
 
-- macOS Build в CI зелёный: сборка ядра и sing-box CLI, xcodebuild, ad-hoc подпись, DMG-артефакт (PR #3/#4).
-- Исправлено по первому живому запуску на macOS 26.7: `SecItemCopyMatching` со связкой `kSecMatchLimitAll` + `kSecReturnData` запрещён (errSecParam) — чтение Keychain переведено на двухфазную схему (persistent refs → данные по одной записи); воспроизведено и проверено локальным ad-hoc бинарём. Впоследствии Keychain заменён файловым хранилищем целиком (см. Этап 1): ad-hoc подпись меняет cdhash при каждой сборке, ACL записей перестаёт доверять обновлённому бинарю, и macOS зацикленно запрашивает пароль связки «Вход» по каждой записи.
-- `cargo test --manifest-path core/Cargo.toml --locked`: 19 тестов проходят (включая проверку `experimental.clash_api` в сгенерированном конфиге).
-- Все 40 профилей тестовой подписки разбираются Rust-ядром и принимаются `sing-box check`; конфиг Smart Engine с 40 профилями также проходит `sing-box check`.
-- Автоматический runtime smoke-тест: среди недоступного VLESS-профиля и рабочего Hysteria2 Smart Engine выбрал Hysteria2; HTTPS-запрос вернул 200.
-- TCP-доступность проверена для 40 из 40 серверов. Три проверенных VLESS-профиля не прошли реальный HTTPS-сеанс (два закрывают поток с неизвестной версией ответа, один не отвечает вовремя). Прямой Hysteria2 профиль также отдельно прошёл HTTPS smoke-тест.
-- Swift-источники проходят `swiftc -frontend -parse` (включая `macos/Helper/`). Полный Xcode build на этой машине недоступен: установлен Command Line Tools, но нет Xcode.
-- **Непроверено вживую (нужна машина с Xcode):** регистрация helper'а через SMAppService с ad-hoc подписью, одобрение в «Объектах входа», XPC-рукопожатие, старт sing-box от root, снятие маршрутов при остановке.
-- У текущей рабочей папки нет Git-метаданных. Изменения нельзя отправить в репозиторий или запустить workflow без восстановления авторизации GitHub.
+- macOS workflow: тесты Rust, Node 24-совместимые GitHub Actions, pinned Rust `1.100.1` и Go `1.27.4`, сборка Rust и sing-box `v1.14.6`, генерация Xcode-проекта, arm64 Release app, ad-hoc подпись, root-owned PKG с лицензиями Wisp и зависимостей, locked Rust/sing-box/Wisp source archives и SHA-256. Тег запускает сборку; публикация GitHub Release требует отдельного ручного запуска с подтверждающим input. Изменённый workflow ещё должен успешно пройти на GitHub Actions.
+- Android workflow: debug APK.
+- Windows workflow: тестовый x64 bundle.
+
+Wisp source is licensed under MIT. The release workflow includes sing-box's upstream license, pins its source commit, and attaches the corresponding source archive, plus a cargo-about inventory of Rust dependency licenses for the macOS arm64 target. The Go dependency license-graph check (`go-licenses check/save`) was removed: sagernet forks and sing-anytls ship short GPL notice headers that the classifier cannot identify, so the step failed the build; sing-box's GPL license text and pinned source archive are bundled instead. The workflow still needs a successful GitHub run before the generated artifacts can be confirmed.
+
+В текущем рабочем дереве `project.yml`, helper Info.plist, launchd plist и XPC используют identity `.v5`; workflow проверяет её при подписи. Новый установщик размещает системный launchd plist в `/Library/LaunchDaemons` и helper внутри root-owned `/Applications/Wisp.app`. Сборка не notarized и требует ручного подтверждения Gatekeeper.
+
+Конфигурация workflow присутствует в репозитории, но её наличие не подтверждает состояние последнего удалённого запуска CI. Стабильная публикация должна идти отдельным версионированным процессом по тегу.
+
+## Проверки, записанные ранее
+
+- 19 Rust-тестов проходят; Swift-исходники проходят `swiftc -frontend -parse`.
+- Свежая локальная macOS arm64 Release-сборка прошла. Временный app bundle был ad-hoc подписан и прошёл `codesign --verify --deep --strict`; пакет не устанавливался и туннель не запускался.
+- DNS/IP/redirect policy тесты `SubscriptionFetcherSecurityTests` прошли. Системный curl config smoke подтвердил, что `--resolve`, ограничения протокола/размера, маркеры HTTP-ответа и отключение proxy разбираются установленной версией curl.
+- Workflow YAML, plist и shell-скрипты прошли синтаксическую проверку; структура каталога лицензий проверена packaging smoke-test.
+- Из закреплённого sing-box commit `a713aee3058f97f3facc98e85244a3e73c82dca1` штатным скриптом собран macOS arm64 CLI с теми же Go tags, что в CI; Go использовал версию `1.27.4`. Бинарь и встроенная копия сообщают `v1.14.6` и тот же commit SHA. Это не заменяет удалённый workflow и проверку его артефактов.
+- 2026-12-02: локальный прогон релизного pipeline на macOS 26 (Xcode 27.2): 22 Rust-теста, Swift policy-тесты, `build-core.sh`, xcodegen + Release build, ad-hoc подпись с `codesign --verify --deep --strict` (в `/tmp`, вне iCloud-xattrs), тестовый `pkgbuild` с payload из 43 файлов. Найдены и исправлены три дефекта CI: `setup-android@v3` несовместим с cmdline-tools 16.0 (пакет `tools` удалён), `sdkmanager` вне PATH на ubuntu-latest, `dtolnay/rust-toolchain@1.100.1` использовал версию toolchain как тег action. Убран шаг `go-licenses check/save`: у sagernet/anytls короткие GPL notice-заголовки, которые классификатор не распознаёт. Проверка AppleDouble перенесена с payload (куда pkgbuild всегда сериализует xattrs как `._`, включая неснимаемый `com.apple.provenance`) на staging-дерево. Удалённые запуски: PR #10.
+- Конфигурации sing-box для тестовой подписки проходили `sing-box check`; был выполнен smoke-тест failover.
+- Полный установочный прогон helper на чистой системе, одобрение фонового компонента, корректная очистка маршрутов, сон/пробуждение и переустановка ещё требуют подтверждения.
+
+Перед стабильной публикацией повторить проверки из [этапов 1–5 плана](PLAN.md) на конкретном релизном commit и сохранить результаты вместе с версией macOS и артефактами.

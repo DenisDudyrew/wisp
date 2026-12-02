@@ -7,6 +7,12 @@ final class HelperClient: @unchecked Sendable {
         let running: Bool
         let startedAt: Date?
         let lastError: String?
+        let apiToken: String?
+    }
+
+    struct StartResult {
+        let startedAt: Date
+        let apiToken: String
     }
 
     enum ClientError: LocalizedError {
@@ -16,21 +22,25 @@ final class HelperClient: @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case .helperUnavailable:
-                "Фоновый компонент Wisp недоступен. Разреши его в Системных настройках → Основные → Объекты входа и расширения, затем попробуй снова."
+                "Системный компонент Wisp недоступен. Установи Wisp.pkg с правами администратора, затем запусти Wisp из /Applications."
             case .helperFailed(let message):
                 message
             }
         }
     }
 
-    /// Записывает конфиг в helper и запускает туннель. Возвращает момент запуска.
-    func start(configJSON: String) async throws -> Date {
+    /// Передаёт только пользовательские параметры; конфиг строит привилегированный helper.
+    func start(rawURIs: [String], selectedRawURI: String, mode: String,
+               directDomains: [String], proxyDomains: [String]) async throws -> StartResult {
         try await withConnection { proxy, reply in
-            proxy.startTunnel(configJSON) { error, startedAt in
+            proxy.startTunnel(rawURIs, selectedRawURI: selectedRawURI, mode: mode,
+                              directDomains: directDomains, proxyDomains: proxyDomains) { error, startedAt, token in
                 if let error {
                     reply(.failure(ClientError.helperFailed(error)))
+                } else if let startedAt, let token {
+                    reply(.success(StartResult(startedAt: startedAt, apiToken: token)))
                 } else {
-                    reply(.success(startedAt ?? Date()))
+                    reply(.failure(ClientError.helperFailed("Helper не вернул состояние туннеля")))
                 }
             }
         }
@@ -55,7 +65,8 @@ final class HelperClient: @unchecked Sendable {
                 let status = Status(
                     running: dict["running"] as? Bool ?? false,
                     startedAt: dict["startedAt"] as? Date,
-                    lastError: dict["lastError"] as? String
+                    lastError: dict["lastError"] as? String,
+                    apiToken: dict["apiToken"] as? String
                 )
                 reply(.success(status))
             }
@@ -71,32 +82,39 @@ final class HelperClient: @unchecked Sendable {
             let connection = NSXPCConnection(machServiceName: kWispHelperMachService, options: .privileged)
             connection.remoteObjectInterface = NSXPCInterface(with: WispHelperProtocol.self)
 
-            var resumed = false
+            let resultLock = NSLock()
+            var finished = false
             let finish: (Result<T, Error>) -> Void = { result in
+                resultLock.lock()
+                guard !finished else {
+                    resultLock.unlock()
+                    return
+                }
+                finished = true
+                resultLock.unlock()
                 connection.invalidate()
                 continuation.resume(with: result)
             }
             connection.invalidationHandler = {
-                guard !resumed else { return }
-                resumed = true
                 finish(.failure(ClientError.helperUnavailable))
             }
             connection.resume()
 
             let proxy = connection.remoteObjectProxyWithErrorHandler { error in
-                guard !resumed else { return }
-                resumed = true
                 finish(.failure(ClientError.helperFailed(error.localizedDescription)))
             } as? WispHelperProtocol
 
             guard let proxy else {
-                resumed = true
                 finish(.failure(ClientError.helperUnavailable))
                 return
             }
             body(proxy) { result in
-                resumed = true
                 finish(result)
+            }
+            // A broken daemon must not leave the interface permanently in
+            // the connecting state. The continuation is resolved once only.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 12) {
+                finish(.failure(ClientError.helperUnavailable))
             }
         }
     }

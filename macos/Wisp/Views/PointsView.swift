@@ -54,13 +54,15 @@ struct PointsView: View {
             } label: {
                 Image(systemName: state.isRefreshingSubscriptions ? "arrow.clockwise" : "ellipsis")
                     .font(.system(size: 13, weight: .bold))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 32, height: 28)
                     .background(Lime.chipBg, in: Circle())
                     .overlay(Circle().stroke(Lime.chipBorder))
                     .foregroundStyle(Lime.chipText)
             }
             .menuStyle(.borderlessButton)
-            .frame(width: 24)
+            // The borderless macOS menu style adds its own chevron. Keep enough
+            // room for it so it doesn't collide with the ellipsis icon.
+            .frame(width: 44, height: 32)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)

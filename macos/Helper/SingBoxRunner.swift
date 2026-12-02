@@ -7,6 +7,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     private var process: Process?
     private var startedAt: Date?
     private var lastError: String?
+    private var apiToken: String?
     private let lock = NSLock()
 
     /// Путь к бинарнику sing-box: лежит рядом с helper'ом
@@ -25,16 +26,22 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
 
     // MARK: - WispHelperProtocol (вызывается по XPC, потоки произвольные)
 
-    func startTunnel(_ configJSON: String, withReply reply: @escaping (String?, Date?) -> Void) {
+    func startTunnel(_ rawURIs: [String], selectedRawURI: String, mode: String,
+                     directDomains: [String], proxyDomains: [String],
+                     withReply reply: @escaping (String?, Date?, String?) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         do {
-            let date = try startLocked(configJSON: configJSON)
-            reply(nil, date)
+            let (date, token) = try startLocked(rawURIs: rawURIs, selectedRawURI: selectedRawURI,
+                                                mode: mode, directDomains: directDomains,
+                                                proxyDomains: proxyDomains)
+            reply(nil, date, token)
         } catch {
             lastError = error.localizedDescription
-            HelperLog.write("start: \(error.localizedDescription)")
-            reply(error.localizedDescription, nil)
+            // Parsing failures can be caused by credential-bearing profile URIs.
+            // Keep the private diagnostic log free of user-supplied values.
+            HelperLog.write("start request rejected")
+            reply(error.localizedDescription, nil, nil)
         }
     }
 
@@ -48,70 +55,176 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     func status(withReply reply: @escaping (NSDictionary) -> Void) {
         lock.lock()
         let running = process?.isRunning ?? false
-        if !running { process = nil }
-        let dict: [String: Any] = [
+        if !running { process = nil; apiToken = nil; startedAt = nil }
+        var dict: [String: Any] = [
             "running": running,
-            "startedAt": startedAt as Any,
-            "lastError": lastError as Any,
         ]
+        if let startedAt { dict["startedAt"] = startedAt }
+        if let apiToken { dict["apiToken"] = apiToken }
+        if let lastError { dict["lastError"] = lastError }
         lock.unlock()
         reply(dict as NSDictionary)
     }
 
     // MARK: - internals
 
-    private func startLocked(configJSON: String) throws -> Date {
+    private func startLocked(rawURIs: [String], selectedRawURI: String, mode: String,
+                             directDomains: [String], proxyDomains: [String]) throws -> (Date, String) {
         if let process, process.isRunning, let startedAt {
-            return startedAt // уже запущен — идемпотентно
+            guard let apiToken else { throw HelperError.invalidConfig }
+            return (startedAt, apiToken) // уже запущен — идемпотентно
         }
         stopLocked()
+        try validateInputs(rawURIs: rawURIs, selectedRawURI: selectedRawURI, mode: mode,
+                           directDomains: directDomains, proxyDomains: proxyDomains)
+        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let configJSON = try singboxSmartConfig(rawUris: rawURIs, selectedRawUri: selectedRawURI,
+                                                mode: mode, directDomains: directDomains,
+                                                proxyDomains: proxyDomains, tunName: "utun9")
+        let configJSONWithToken = try addAPIToken(token, to: configJSON)
+        try validateConfig(configJSONWithToken)
 
         let singBox = singBoxURL
         guard FileManager.default.isExecutableFile(atPath: singBox.path) else {
             throw HelperError.singBoxMissing(singBox.path)
         }
 
-        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: workDir.path)
         let configURL = workDir.appendingPathComponent("active-config.json")
-        try configJSON.write(to: configURL, atomically: true, encoding: .utf8)
-        // В конфиге — секреты (uuid/пароли): читаем только root.
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
+        do {
+            try configJSONWithToken.write(to: configURL, atomically: true, encoding: .utf8)
+            // В конфиге — секреты (uuid/пароли): читаем только root.
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configURL.path)
 
-        let logURL = workDir.appendingPathComponent("sing-box.log")
-        if !FileManager.default.fileExists(atPath: logURL.path) {
-            FileManager.default.createFile(atPath: logURL.path, contents: nil)
-        }
-        let logHandle = try FileHandle(forWritingTo: logURL)
-        logHandle.seekToEndOfFile()
-
-        let process = Process()
-        process.executableURL = singBox
-        process.arguments = ["run", "-c", configURL.path]
-        process.standardOutput = logHandle
-        process.standardError = logHandle
-        process.terminationHandler = { [weak self] proc in
-            self?.lock.lock()
-            if proc.terminationReason != .exit || proc.terminationStatus != 0 {
-                self?.lastError = "sing-box завершился с кодом \(proc.terminationStatus)"
+            let logURL = workDir.appendingPathComponent("sing-box.log")
+            // Keep diagnostics bounded and private. Logs can contain remote endpoint details.
+            if (try? FileManager.default.attributesOfItem(atPath: logURL.path)[.size] as? NSNumber)?.intValue ?? 0 > 1_048_576 {
+                try? Data().write(to: logURL, options: .atomic)
             }
-            self?.startedAt = nil
-            self?.process = nil
-            self?.lock.unlock()
-            HelperLog.write("sing-box завершился: код \(proc.terminationStatus)")
-        }
-        try process.run()
+            if !FileManager.default.fileExists(atPath: logURL.path) {
+                FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            }
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logURL.path)
+            let logHandle = try FileHandle(forWritingTo: logURL)
+            logHandle.seekToEndOfFile()
 
-        self.process = process
-        let now = Date()
-        startedAt = now
-        lastError = nil
-        HelperLog.write("sing-box запущен (pid \(process.processIdentifier))")
-        return now
+            let process = Process()
+            process.executableURL = singBox
+            process.arguments = ["run", "-c", configURL.path]
+            process.standardOutput = logHandle
+            process.standardError = logHandle
+            process.terminationHandler = { [weak self] proc in
+                self?.lock.lock()
+                if proc.terminationReason != .exit || proc.terminationStatus != 0 {
+                    self?.lastError = "sing-box завершился с кодом \(proc.terminationStatus)"
+                }
+                self?.startedAt = nil
+                self?.process = nil
+                try? FileManager.default.removeItem(at: self?.workDir.appendingPathComponent("active-config.json") ?? URL(fileURLWithPath: "/nonexistent"))
+                self?.lock.unlock()
+                HelperLog.write("sing-box завершился: код \(proc.terminationStatus)")
+            }
+            try process.run()
+
+            self.process = process
+            let now = Date()
+            startedAt = now
+            apiToken = token
+            lastError = nil
+            HelperLog.write("sing-box запущен (pid \(process.processIdentifier))")
+            return (now, token)
+        } catch {
+            // A failed launch must not leave the installer's active-tunnel guard behind.
+            try? FileManager.default.removeItem(at: configURL)
+            throw error
+        }
+    }
+
+    private func validateInputs(rawURIs: [String], selectedRawURI: String, mode: String,
+                                directDomains: [String], proxyDomains: [String]) throws {
+        let allowedModes: Set<String> = ["auto", "speed", "stability", "manual"]
+        guard !rawURIs.isEmpty, rawURIs.count <= 512,
+              rawURIs.contains(selectedRawURI), allowedModes.contains(mode),
+              directDomains.count <= 10_000, proxyDomains.count <= 10_000,
+              directDomains.allSatisfy({ $0.utf8.count <= 253 }),
+              proxyDomains.allSatisfy({ $0.utf8.count <= 253 }) else {
+            throw HelperError.invalidConfig
+        }
+        let maximumPayloadSize = 4 * 1024 * 1024
+        var payloadSize = 0
+        for value in rawURIs {
+            let byteCount = value.utf8.count
+            guard byteCount <= maximumPayloadSize - payloadSize else {
+                throw HelperError.invalidConfig
+            }
+            payloadSize += byteCount
+        }
+        for value in directDomains {
+            let byteCount = value.utf8.count
+            guard byteCount <= maximumPayloadSize - payloadSize else {
+                throw HelperError.invalidConfig
+            }
+            payloadSize += byteCount
+        }
+        for value in proxyDomains {
+            let byteCount = value.utf8.count
+            guard byteCount <= maximumPayloadSize - payloadSize else {
+                throw HelperError.invalidConfig
+            }
+            payloadSize += byteCount
+        }
+    }
+
+    private func addAPIToken(_ token: String, to json: String) throws -> String {
+        guard var root = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              var experimental = root["experimental"] as? [String: Any],
+              var clash = experimental["clash_api"] as? [String: Any] else {
+            throw HelperError.invalidConfig
+        }
+        clash["secret"] = token
+        experimental["clash_api"] = clash
+        root["experimental"] = experimental
+        let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+        guard let result = String(data: data, encoding: .utf8) else { throw HelperError.invalidConfig }
+        return result
+    }
+
+    private func validateConfig(_ json: String) throws {
+        guard json.utf8.count <= 2 * 1024 * 1024,
+              let root = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              let inbounds = root["inbounds"] as? [[String: Any]], inbounds.count == 1,
+              let inbound = inbounds.first, inbound["type"] as? String == "tun",
+              let interfaceName = inbound["interface_name"] as? String,
+              interfaceName.range(of: #"^utun[0-9]{1,2}$"#, options: .regularExpression) != nil,
+              let outbounds = root["outbounds"] as? [[String: Any]], !outbounds.isEmpty else {
+            throw HelperError.invalidConfig
+        }
+        let allowedTypes: Set<String> = ["vless", "vmess", "shadowsocks", "trojan", "hysteria2", "tuic", "urltest", "direct", "block"]
+        var tags = Set<String>()
+        for outbound in outbounds {
+            guard let tag = outbound["tag"] as? String, !tag.isEmpty, tags.insert(tag).inserted,
+                  let type = outbound["type"] as? String, allowedTypes.contains(type) else {
+                throw HelperError.invalidConfig
+            }
+        }
+        guard let route = root["route"] as? [String: Any],
+              let finalTag = route["final"] as? String, tags.contains(finalTag),
+              let experimental = root["experimental"] as? [String: Any],
+              let clash = experimental["clash_api"] as? [String: Any],
+              clash["external_controller"] as? String == "127.0.0.1:19090",
+              let secret = clash["secret"] as? String, secret.count == 32 else {
+            throw HelperError.invalidConfig
+        }
     }
 
     private func stopLocked() {
         guard let process, process.isRunning else {
             self.process = nil
+            startedAt = nil
+            apiToken = nil
+            try? FileManager.default.removeItem(at: workDir.appendingPathComponent("active-config.json"))
             return
         }
         // SIGTERM: sing-box корректно снимает auto_route/strict_route маршруты и utun.
@@ -126,15 +239,20 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
         }
         self.process = nil
         startedAt = nil
+        apiToken = nil
+        try? FileManager.default.removeItem(at: workDir.appendingPathComponent("active-config.json"))
     }
 
     enum HelperError: LocalizedError {
         case singBoxMissing(String)
+        case invalidConfig
 
         var errorDescription: String? {
             switch self {
             case .singBoxMissing(let path):
                 "Не найден исполняемый sing-box по пути \(path) — переустанови Wisp"
+            case .invalidConfig:
+                "Helper отклонил конфигурацию: проверка безопасности не пройдена"
             }
         }
     }

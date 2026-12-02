@@ -33,7 +33,8 @@ enum LatencyProbe {
         }
     }
 
-    private final class ResumeBox {
+    /// The lock ensures only one callback resumes the continuation.
+    private final class ResumeBox: @unchecked Sendable {
         private let lock = NSLock()
         private var continuation: CheckedContinuation<Int?, Never>?
 
@@ -42,10 +43,10 @@ enum LatencyProbe {
         }
 
         func resume(returning value: Int?) {
-            lock.lock()
-            let pending = continuation
-            continuation = nil
-            lock.unlock()
+            let pending = lock.withLock {
+                defer { continuation = nil }
+                return continuation
+            }
             pending?.resume(returning: value)
         }
     }

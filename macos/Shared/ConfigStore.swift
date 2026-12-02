@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 /// Хранилище конфигов в JSON-файлах (~/Library/Application Support/Wisp/, права 0600).
 /// Keychain сознательно не используется: приложение подписывается ad-hoc, у ad-hoc
@@ -44,12 +45,17 @@ final class ConfigStore {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
+        hardenStoragePermissions()
     }
 
     // MARK: - Persistence
 
     private func loadFile<T: Codable>(_ type: [String: T].Type, from url: URL) -> [String: T] {
-        guard let data = try? Data(contentsOf: url),
+        guard storageIsPrivate,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let fileSize = attributes[.size] as? NSNumber,
+              fileSize.uint64Value <= UInt64(Self.maxStoredFileBytes),
+              let data = try? Data(contentsOf: url),
               let dict = try? JSONDecoder().decode(type, from: data)
         else { return [:] }
         return dict
@@ -57,7 +63,9 @@ final class ConfigStore {
 
     @discardableResult
     private func saveFile<T: Codable>(_ dict: [String: T], to url: URL) -> Bool {
-        guard let data = try? JSONEncoder().encode(dict) else { return false }
+        guard storageIsPrivate,
+              let data = try? JSONEncoder().encode(dict),
+              data.count <= Self.maxStoredFileBytes else { return false }
         do {
             try data.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
@@ -65,6 +73,36 @@ final class ConfigStore {
         } catch {
             return false
         }
+    }
+
+    private var storageIsPrivate: Bool {
+        guard isOwnedPrivateDirectory(directory.path) else { return false }
+        return [configsFile, subscriptionsFile].allSatisfy { url in
+            var info = stat()
+            let result = lstat(url.path, &info)
+            if result != 0 && errno == ENOENT { return true }
+            return result == 0 && info.st_uid == getuid()
+                && info.st_mode & S_IFMT == S_IFREG
+                && info.st_mode & 0o077 == 0
+        }
+    }
+
+    private func hardenStoragePermissions() {
+        guard isOwnedPrivateDirectory(directory.path, requirePrivateMode: false) else { return }
+        _ = chmod(directory.path, 0o700)
+        for url in [configsFile, subscriptionsFile] {
+            var info = stat()
+            guard lstat(url.path, &info) == 0,
+                  info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFREG else { continue }
+            _ = chmod(url.path, 0o600)
+        }
+    }
+
+    private func isOwnedPrivateDirectory(_ path: String, requirePrivateMode: Bool = true) -> Bool {
+        var info = stat()
+        guard lstat(path, &info) == 0,
+              info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFDIR else { return false }
+        return !requirePrivateMode || info.st_mode & 0o077 == 0
     }
 
     private func loadConfigDict() -> [String: StoredConfig] {
@@ -116,12 +154,19 @@ final class ConfigStore {
     // MARK: - Import
 
     func importUri(_ raw: String) throws -> [StoredConfig] {
+        guard raw.utf8.count <= Self.maxSubscriptionBytes else {
+            throw SubscriptionError.payloadTooLarge
+        }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsed: [ConfigInfo]
-        if trimmed.contains("://"), !trimmed.contains("\n"), !trimmed.contains(" ") {
-            parsed = [try parseConfig(input: trimmed)]
-        } else {
-            parsed = try parseSubscriptionContent(content: trimmed)
+        do {
+            if trimmed.contains("://"), !trimmed.contains("\n"), !trimmed.contains(" ") {
+                parsed = [try parseConfig(input: trimmed)]
+            } else {
+                parsed = try parseSubscriptionContent(content: trimmed)
+            }
+        } catch {
+            throw userFacingCoreError(error)
         }
         let configs = parsed.map { info in
             StoredConfig(
@@ -139,6 +184,7 @@ final class ConfigStore {
         for config in configs {
             dict[config.id] = config
         }
+        try validateConfigStore(dict)
         guard saveFile(dict, to: configsFile) else {
             throw SubscriptionError.storage
         }
@@ -156,27 +202,46 @@ final class ConfigStore {
 
     /// Fetches a subscription, persists its nodes, then removes nodes no longer in the feed.
     func refreshSubscription(url rawURL: String) async throws -> StoredSubscription {
+        guard rawURL.utf8.count <= Self.maxSubscriptionURLBytes else {
+            throw SubscriptionError.invalidURL
+        }
         let value = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: value),
               url.scheme?.lowercased() == "https",
-              url.host != nil
+              let host = url.host?.lowercased(), !host.isEmpty,
+              host != "localhost", !host.hasSuffix(".localhost"),
+              !host.hasSuffix(".local"), !host.hasSuffix(".internal"),
+              !isIPAddressLiteral(host)
         else { throw SubscriptionError.invalidURL }
 
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 20
-        // Some share-link providers return a body only to browser-like clients.
-        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605.1.15 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
-        request.setValue("text/plain, */*;q=0.8", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let response = response as? HTTPURLResponse,
-              (200..<300).contains(response.statusCode)
-        else { throw SubscriptionError.badResponse }
+        let data: Data
+        do {
+            data = try await SubscriptionFetcher.fetch(url).data
+        } catch SubscriptionFetcher.FetchError.tooLarge {
+            throw SubscriptionError.tooLarge
+        } catch SubscriptionFetcher.FetchError.invalidURL {
+            throw SubscriptionError.invalidURL
+        } catch SubscriptionFetcher.FetchError.unsafeAddress {
+            throw SubscriptionError.unsafeDestination
+        } catch SubscriptionFetcher.FetchError.resolutionFailed {
+            throw SubscriptionError.resolutionFailed
+        } catch SubscriptionFetcher.FetchError.redirectRejected {
+            throw SubscriptionError.redirectRejected
+        } catch {
+            throw SubscriptionError.badResponse
+        }
         guard let content = String(data: data, encoding: .utf8) else {
             throw SubscriptionError.invalidEncoding
         }
 
-        let parsed = try parseSubscriptionContent(content: content)
+        let parsed: [ConfigInfo]
+        do {
+            parsed = try parseSubscriptionContent(content: content)
+        } catch {
+            throw userFacingCoreError(error)
+        }
         guard !parsed.isEmpty else { throw SubscriptionError.empty }
+        guard parsed.count <= Self.maxSubscriptionConfigs else { throw SubscriptionError.tooManyConfigs }
 
         let id = subscriptionID(for: value)
         let stored = parsed.map { info in
@@ -191,44 +256,85 @@ final class ConfigStore {
             )
         }
 
-        lock.lock()
-        defer { lock.unlock() }
-        let previous = loadSubscriptionDict()[id]
+        return try lock.withLock {
+            let previous = loadSubscriptionDict()[id]
 
-        var configDict = loadConfigDict()
-        for config in stored {
-            configDict[config.id] = config
-        }
-        guard saveFile(configDict, to: configsFile) else {
-            throw SubscriptionError.storage
-        }
+            var configDict = loadConfigDict()
+            let originalConfigDict = configDict
+            for config in stored {
+                configDict[config.id] = config
+            }
+            let keep = Set(stored.map(\.id))
+            let stale = (previous?.configIds ?? []).filter { !keep.contains($0) }
+            try validateConfigStore(configDict)
+            guard saveFile(configDict, to: configsFile) else {
+                throw SubscriptionError.storage
+            }
 
-        let subscription = StoredSubscription(
-            id: id,
-            name: url.host ?? value,
-            url: value,
-            updatedAt: Date(),
-            configIds: stored.map(\.id)
-        )
-        var subDict = loadSubscriptionDict()
-        subDict[id] = subscription
-        guard saveFile(subDict, to: subscriptionsFile) else {
-            throw SubscriptionError.storage
-        }
+            let subscription = StoredSubscription(
+                id: id,
+                name: url.host ?? value,
+                url: value,
+                updatedAt: Date(),
+                configIds: stored.map(\.id)
+            )
+            var subDict = loadSubscriptionDict()
+            subDict[id] = subscription
+            guard saveFile(subDict, to: subscriptionsFile) else {
+                // Keep the previous subscription's config IDs valid if metadata persistence fails.
+                _ = saveFile(originalConfigDict, to: configsFile)
+                throw SubscriptionError.storage
+            }
 
-        // Remove nodes that disappeared from the feed.
-        let keep = Set(stored.map(\.id))
-        let stale = (previous?.configIds ?? []).filter { !keep.contains($0) }
-        if !stale.isEmpty {
-            var refreshed = loadConfigDict()
-            stale.forEach { refreshed.removeValue(forKey: $0) }
-            saveFile(refreshed, to: configsFile)
+            stale.forEach { configDict.removeValue(forKey: $0) }
+            if !stale.isEmpty {
+                _ = saveFile(configDict, to: configsFile)
+            }
+
+            return subscription
         }
-        return subscription
+    }
+
+    private func validateConfigStore(_ configs: [String: StoredConfig]) throws {
+        guard configs.count <= Self.maxSubscriptionConfigs else {
+            throw SubscriptionError.tooManyConfigs
+        }
+        var totalBytes = 0
+        for config in configs.values {
+            let (next, overflow) = totalBytes.addingReportingOverflow(config.rawUri.utf8.count)
+            guard !overflow, next <= Self.maxSubscriptionBytes else {
+                throw SubscriptionError.payloadTooLarge
+            }
+            totalBytes = next
+        }
     }
 
     private func subscriptionID(for url: String) -> String {
         SHA256.hash(data: Data(url.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static let maxSubscriptionBytes = 4 * 1024 * 1024
+    private static let maxSubscriptionConfigs = 512
+    private static let maxSubscriptionURLBytes = 8 * 1024
+    private static let maxStoredFileBytes = 16 * 1024 * 1024
+
+    private func isIPAddressLiteral(_ host: String) -> Bool {
+        guard !host.isEmpty else { return false }
+        if host.contains(":") || host.allSatisfy({ $0.isNumber || $0 == "." }) { return true }
+        var address = in_addr()
+        return host.withCString { inet_aton($0, &address) == 1 }
+    }
+
+    private func userFacingCoreError(_ error: Error) -> Error {
+        guard let error = error as? WispError else { return error }
+        switch error {
+        case .InputTooLarge:
+            return SubscriptionError.payloadTooLarge
+        case .TooManyProfiles:
+            return SubscriptionError.tooManyConfigs
+        default:
+            return error
+        }
     }
 
     enum SubscriptionError: LocalizedError {
@@ -237,6 +343,12 @@ final class ConfigStore {
         case invalidEncoding
         case empty
         case storage
+        case tooLarge
+        case tooManyConfigs
+        case payloadTooLarge
+        case unsafeDestination
+        case resolutionFailed
+        case redirectRejected
 
         var errorDescription: String? {
             switch self {
@@ -245,6 +357,12 @@ final class ConfigStore {
             case .invalidEncoding: "Ответ подписки не в UTF-8"
             case .empty: "В подписке не нашлось поддерживаемых конфигов"
             case .storage: "Не удалось сохранить подписку на диск"
+            case .tooLarge: "Ответ подписки больше 4 МБ"
+            case .tooManyConfigs: "В подписке больше 512 конфигураций"
+            case .payloadTooLarge: "Профили вместе превышают лимит 4 МБ"
+            case .unsafeDestination: "Адрес подписки указывает на локальную или зарезервированную сеть"
+            case .resolutionFailed: "Не удалось безопасно определить публичный адрес сервера подписки"
+            case .redirectRejected: "Редирект подписки должен оставаться на том же HTTPS-хосте"
             }
         }
     }
