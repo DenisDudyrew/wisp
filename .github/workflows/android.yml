@@ -28,7 +28,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      # GitHub ubuntu-latest runners already ship the Android SDK with
+      # sdkmanager on PATH. android-actions/setup-android@v3 breaks on
+      # cmdline-tools 16.0 (`sdkmanager tools` package no longer exists).
       - name: Install Android NDK
         run: |
           sdkmanager "ndk;27.2.12479018"
