@@ -34,12 +34,14 @@ final class ConfigStore {
     private let directory: URL
     private let configsFile: URL
     private let subscriptionsFile: URL
+    private let tombstonesFile: URL
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         directory = appSupport.appendingPathComponent("Wisp", isDirectory: true)
         configsFile = directory.appendingPathComponent("configs.json")
         subscriptionsFile = directory.appendingPathComponent("subscriptions.json")
+        tombstonesFile = directory.appendingPathComponent("subscription-tombstones.json")
         try? FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,
@@ -77,7 +79,7 @@ final class ConfigStore {
 
     private var storageIsPrivate: Bool {
         guard isOwnedPrivateDirectory(directory.path) else { return false }
-        return [configsFile, subscriptionsFile].allSatisfy { url in
+        return [configsFile, subscriptionsFile, tombstonesFile].allSatisfy { url in
             var info = stat()
             let result = lstat(url.path, &info)
             if result != 0 && errno == ENOENT { return true }
@@ -90,7 +92,7 @@ final class ConfigStore {
     private func hardenStoragePermissions() {
         guard isOwnedPrivateDirectory(directory.path, requirePrivateMode: false) else { return }
         _ = chmod(directory.path, 0o700)
-        for url in [configsFile, subscriptionsFile] {
+        for url in [configsFile, subscriptionsFile, tombstonesFile] {
             var info = stat()
             guard lstat(url.path, &info) == 0,
                   info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFREG else { continue }
@@ -131,12 +133,44 @@ final class ConfigStore {
         return saveFile(dict, to: configsFile)
     }
 
+    /// Стабильный ключ точки для tombstones: id конфига из подписки — хэш rawUri,
+    /// а провайдер может менять rawUri между обновлениями (параметры/фрагмент),
+    /// поэтому запоминаем точку по протоколу и адресу, которые идентифицируют сервер.
+    private func tombstoneKey(protocolLabel: String, server: String, port: UInt16) -> String {
+        "\(protocolLabel.lowercased())://\(server.lowercased()):\(port)"
+    }
+
     func delete(id: String) {
         lock.lock()
         defer { lock.unlock() }
         var dict = loadConfigDict()
+        // Конфиг из подписки: запоминаем удаление, иначе ближайший refresh
+        // подписки вернёт его обратно (подписка — источник истины о составе).
+        if let config = dict[id], let subscriptionId = config.subscriptionId {
+            var tombstones = loadTombstones()
+            var list = tombstones[subscriptionId, default: []]
+            let key = tombstoneKey(protocolLabel: config.protocolLabel, server: config.server, port: config.port)
+            if !list.contains(key) {
+                list.append(key)
+                tombstones[subscriptionId] = list
+                saveFile(tombstones, to: tombstonesFile)
+            }
+        }
         dict.removeValue(forKey: id)
         saveFile(dict, to: configsFile)
+    }
+
+    /// Сбрасывает запомненные удаления подписки (например, при её повторном добавлении).
+    func resetTombstones(for subscriptionId: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var tombstones = loadTombstones()
+        tombstones.removeValue(forKey: subscriptionId)
+        saveFile(tombstones, to: tombstonesFile)
+    }
+
+    private func loadTombstones() -> [String: [String]] {
+        loadFile([String: [String]].self, from: tombstonesFile)
     }
 
     func rawUri(for id: String) -> String? {
@@ -244,9 +278,14 @@ final class ConfigStore {
         guard parsed.count <= Self.maxSubscriptionConfigs else { throw SubscriptionError.tooManyConfigs }
 
         let id = subscriptionID(for: value)
-        let stored = parsed.map { info in
-            StoredConfig(
-                id: "sub-\(id)-\(info.id)",
+        let tombstoned = Set(loadTombstones()[id, default: []])
+        let stored = parsed.compactMap { info -> StoredConfig? in
+            let configId = "sub-\(id)-\(info.id)"
+            // Пользователь удалил эту точку вручную — не возвращаем её из подписки.
+            let tombKey = tombstoneKey(protocolLabel: info.protocol, server: info.server, port: info.port)
+            guard !tombstoned.contains(configId), !tombstoned.contains(tombKey) else { return nil }
+            return StoredConfig(
+                id: configId,
                 name: info.name,
                 protocolLabel: info.protocol,
                 server: info.server,

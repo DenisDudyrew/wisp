@@ -56,7 +56,16 @@ final class QualityHistoryStore {
             let hour = Calendar.current.component(.hour, from: now)
             let recentHour = values.filter { Calendar.current.component(.hour, from: $0.at) == hour }
             let hourRate = recentHour.isEmpty ? rate : Double(recentHour.compactMap(\.latencyMs).count) / Double(recentHour.count)
-            return rate * 700 + hourRate * 100 - median * 1.2 - jitter * 0.8
+            let base = rate * 700 + hourRate * 100 - median * 1.2 - jitter * 0.8
+            // Серия свежих сбоев (TCP отвечает, а трафик не идёт, или точка
+            // вообще упала) резко опускает точку: каждый подряд идущий с конца
+            // сбой делит итог пополам. Один старый сбой среди успехов почти не
+            // влияет, два свежих — точка проигрывает любой рабочей.
+            var tailFailures = 0
+            for sample in values.reversed() {
+                if sample.latencyMs == nil { tailFailures += 1 } else { break }
+            }
+            return base * pow(0.5, Double(min(tailFailures, 8)))
         }
     }
 

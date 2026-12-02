@@ -79,6 +79,8 @@ final class VPNManager: ObservableObject {
             state = .on
         } catch {
             clashAPIToken = nil
+            // Сбой старта тоже говорит о качестве точки — учитываем в истории.
+            QualityHistoryStore.shared.record([(id: configId, latencyMs: nil)])
             state = .error(error.localizedDescription)
         }
     }
