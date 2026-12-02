@@ -68,6 +68,7 @@ final class AppState: ObservableObject {
             .sink { [weak self] state in
                 if state == .on {
                     self?.stats.start(secret: self?.vpn.clashAPIToken)
+                    self?.verifyActiveConnection()
                 } else {
                     self?.stats.stop()
                 }
@@ -147,6 +148,73 @@ final class AppState: ObservableObject {
                 < (QualityHistoryStore.shared.score(for: right.id) ?? -Double.infinity)
         }
         if let best { selectedId = best.id }
+    }
+
+    // MARK: - Проверка, что точка реально пропускает трафик
+
+    /// Сколько подряд автопереключений после нерабочей точки уже сделано.
+    private var verifyAttempts = 0
+
+    /// После подключения проверяем, что через туннель действительно ходит
+    /// трафик. Точка может отвечать на TCP-пробы (и потому хорошо скориться),
+    /// но не проксировать — такие серверы запоминаем сбоем в истории качества
+    /// и в авторежимах сразу пробуем следующую лучшую точку.
+    private func verifyActiveConnection() {
+        let checkedId = selectedId
+        Task { [weak self] in
+            guard let self else { return }
+            // Даём туннелю подняться и DNS/маршрутам примениться.
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, self.vpn.state == .on else { return }
+            if await self.probeTunnel() {
+                self.verifyAttempts = 0
+                return
+            }
+            if let checkedId {
+                QualityHistoryStore.shared.record([(id: checkedId, latencyMs: nil)])
+            }
+            guard self.smartMode != .manual else {
+                self.showToast("Точка не пропускает трафик — попробуй другую")
+                return
+            }
+            guard self.verifyAttempts < 2 else {
+                self.verifyAttempts = 0
+                self.showToast("Не нашёл рабочую точку автоматически — выбери вручную")
+                return
+            }
+            self.verifyAttempts += 1
+            let previous = self.selectedId
+            self.chooseBestHistoricalPoint()
+            guard let next = self.selectedId, next != previous else {
+                self.showToast("Точка не работает, а других кандидатов нет")
+                return
+            }
+            let nextName = self.selectedConfig?.name ?? "следующую"
+            self.showToast("Точка не отвечает — переключаю на \(nextName)")
+            self.vpn.disconnect()
+            while !Task.isCancelled, self.vpn.state != .off {
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            guard !Task.isCancelled, self.vpn.state == .off else { return }
+            await self.vpn.connect()
+        }
+    }
+
+    /// Два запроса generate_204 через туннель с коротким таймаутом.
+    private func probeTunnel() async -> Bool {
+        guard let url = URL(string: "https://www.gstatic.com/generate_204") else { return false }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 6
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        for attempt in 0..<2 {
+            if let (_, response) = try? await session.data(from: url),
+               (response as? HTTPURLResponse)?.statusCode == 204 {
+                return true
+            }
+            if attempt == 0 { try? await Task.sleep(for: .seconds(2)) }
+        }
+        return false
     }
 
     func importFromClipboard() {
