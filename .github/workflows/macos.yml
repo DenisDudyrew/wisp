@@ -140,7 +140,8 @@ jobs:
       - name: Build app unsigned
         run: |
           cd macos
-          VERSION="${GITHUB_REF_NAME#v}"
+          SAFE_REF="${GITHUB_REF_NAME//\//-}"
+          VERSION="${SAFE_REF#v}"
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then VERSION="0.0.${GITHUB_RUN_NUMBER}"; fi
           xcodebuild -project Wisp.xcodeproj -scheme Wisp \
             -configuration Release \
@@ -190,7 +191,10 @@ jobs:
           fi
           codesign --verify --deep --strict --verbose=2 "$STAGE/Applications/Wisp.app"
           sudo chown -R root:wheel "$STAGE/Applications/Wisp.app" "$STAGE/Library/LaunchDaemons"
-          VERSION="${GITHUB_REF_NAME#v}"
+          # PR ref names look like "10/merge" — sanitize before using in paths.
+          SAFE_REF="${GITHUB_REF_NAME//\//-}"
+          echo "SAFE_REF=$SAFE_REF" >> "$GITHUB_ENV"
+          VERSION="${SAFE_REF#v}"
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then VERSION="0.0.${GITHUB_RUN_NUMBER}"; fi
           pkgbuild --root "$STAGE" \
             --scripts packaging/macos/scripts \
@@ -199,10 +203,10 @@ jobs:
             --version "$VERSION" \
             --install-location / \
             --ownership preserve \
-            "dist/Wisp-${GITHUB_REF_NAME}.pkg"
-          (cd dist && shasum -a 256 "Wisp-${GITHUB_REF_NAME}.pkg" \
-            > "Wisp-${GITHUB_REF_NAME}.pkg.sha256")
-          SOURCE_DIR="wisp-${GITHUB_REF_NAME//\//-}"
+            "dist/Wisp-${SAFE_REF}.pkg"
+          (cd dist && shasum -a 256 "Wisp-${SAFE_REF}.pkg" \
+            > "Wisp-${SAFE_REF}.pkg.sha256")
+          SOURCE_DIR="wisp-${SAFE_REF}"
           git archive --format=tar --prefix="$SOURCE_DIR/" HEAD \
             | gzip -n > "dist/${SOURCE_DIR}-source.tar.gz"
           (cd dist && shasum -a 256 "${SOURCE_DIR}-source.tar.gz" \
@@ -211,12 +215,12 @@ jobs:
             > "sing-box-${SINGBOX_VERSION}-source.tar.gz.sha256")
 
       - name: Inspect package payload
-        run: pkgutil --payload-files "dist/Wisp-${GITHUB_REF_NAME}.pkg"
+        run: pkgutil --payload-files "dist/Wisp-${{ env.SAFE_REF }}.pkg"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Wisp-macOS-arm64-${{ github.ref_name }}
+          name: Wisp-macOS-arm64-${{ env.SAFE_REF }}
           path: dist/*
           retention-days: 14
 
