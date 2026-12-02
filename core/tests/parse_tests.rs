@@ -178,6 +178,61 @@ fn subscription_empty_fails() {
 }
 
 #[test]
+fn parser_rejects_oversized_profile_and_subscription_inputs() {
+    let oversized_profile = format!("vless://{}", "a".repeat(64 * 1024));
+    assert!(matches!(
+        parse_config(&oversized_profile),
+        Err(wisp_core::WispError::InputTooLarge)
+    ));
+
+    let oversized_subscription = "A".repeat(4 * 1024 * 1024 + 1);
+    assert!(matches!(
+        parse_subscription_content(&oversized_subscription),
+        Err(wisp_core::WispError::InputTooLarge)
+    ));
+}
+
+#[test]
+fn subscription_rejects_more_than_512_profiles() {
+    let uri = "trojan://pass@b.example.com:443#b";
+    let subscription = std::iter::repeat_n(uri, 513).collect::<Vec<_>>().join("\n");
+    assert!(matches!(
+        parse_subscription_content(&subscription),
+        Err(wisp_core::WispError::TooManyProfiles)
+    ));
+}
+
+#[test]
+fn smart_config_rejects_oversized_payload_and_rule_sets() {
+    let uri = "trojan://pass@b.example.com:443#b";
+    let oversized_profile = format!("{}{}", uri, "a".repeat(4 * 1024 * 1024));
+    assert!(matches!(
+        singbox_smart_config(
+            vec![oversized_profile],
+            uri.to_string(),
+            "manual".into(),
+            vec![],
+            vec![],
+            "utun9".into()
+        ),
+        Err(wisp_core::WispError::InputTooLarge)
+    ));
+
+    let too_many_domains = vec!["example.com".to_string(); 10_001];
+    assert!(matches!(
+        singbox_smart_config(
+            vec![uri.to_string()],
+            uri.to_string(),
+            "manual".into(),
+            too_many_domains,
+            vec![],
+            "utun9".into()
+        ),
+        Err(wisp_core::WispError::TooManyRouteDomains)
+    ));
+}
+
+#[test]
 fn unsupported_scheme_fails() {
     assert!(parse_config("wireguard://example.com:51820").is_err());
 }
@@ -262,8 +317,8 @@ fn smart_config_exposes_clash_api_and_urltest() {
     assert_eq!(auto["outbounds"][2]["type"], "urltest");
     assert_eq!(auto["route"]["final"], "wisp-auto");
 
-    let full: serde_json::Value = serde_json::from_str(&singbox_full_config(a, "utun").unwrap())
-        .unwrap();
+    let full: serde_json::Value =
+        serde_json::from_str(&singbox_full_config(a, "utun").unwrap()).unwrap();
     assert_eq!(
         full["experimental"]["clash_api"]["external_controller"],
         "127.0.0.1:19090"

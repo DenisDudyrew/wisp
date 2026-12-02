@@ -12,4 +12,10 @@ pub enum WispError {
     BadJson(String),
     #[error("no usable configs found in subscription content")]
     EmptySubscription,
+    #[error("input exceeds the supported size limit")]
+    InputTooLarge,
+    #[error("subscription contains more than the supported number of profiles")]
+    TooManyProfiles,
+    #[error("domain rules exceed the supported count")]
+    TooManyRouteDomains,
 }

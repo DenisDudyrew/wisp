@@ -20,6 +20,8 @@ targets:
     platform: macOS
     sources:
       - path: Wisp
+        excludes:
+          - Resources/Licenses/**
       - path: Shared
       - path: Generated
         optional: true
@@ -37,20 +39,22 @@ targets:
     dependencies:
       - target: WispHelper
     postBuildScripts:
-      # Раскладываем helper, его launchd-plist и sing-box CLI по местам,
-      # которые ожидает SMAppService.daemon и сам helper.
+      # Встраиваем helper и sing-box в app bundle. Системный PKG отдельно
+      # устанавливает launchd plist в /Library/LaunchDaemons.
       # CONTENTS_FOLDER_PATH — относительный, поэтому обязательно
       # через $BUILT_PRODUCTS_DIR (иначе файлы уедут в $SRCROOT/Wisp.app).
       - name: Embed privileged helper + sing-box
+        basedOnDependencyAnalysis: false
         script: |
           set -e
           APP_CONTENTS="$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH"
           LS_DIR="$APP_CONTENTS/Library/LaunchServices"
-          LD_DIR="$APP_CONTENTS/Library/LaunchDaemons"
-          mkdir -p "$LS_DIR" "$LD_DIR"
+          mkdir -p "$LS_DIR"
           cp "$BUILT_PRODUCTS_DIR/com.denisdudyrew.wisp.helper" "$LS_DIR/"
-          cp "$SRCROOT/Helper/com.denisdudyrew.wisp.helper.plist" "$LD_DIR/"
           cp "$SRCROOT/Frameworks/sing-box" "$LS_DIR/sing-box"
+          # Xcode also copies the helper target product into Resources; the
+          # launchd daemon uses the single protected LaunchServices copy.
+          rm -f "$APP_CONTENTS/Resources/com.denisdudyrew.wisp.helper"
           chmod 755 "$LS_DIR/com.denisdudyrew.wisp.helper" "$LS_DIR/sing-box"
 
   WispHelper:
@@ -61,13 +65,17 @@ targets:
         excludes:
           - "*.plist"
       - path: Shared/HelperProtocol.swift
+      - path: Generated
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.helper.v2
+        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.helper.v5
         PRODUCT_NAME: com.denisdudyrew.wisp.helper
         INFOPLIST_FILE: Helper/Info.plist
+        LIBRARY_SEARCH_PATHS: $(inherited) "$(SRCROOT)/Frameworks"
+        OTHER_LDFLAGS: $(inherited) -lwisp_core -lSystem -lc -lm -lresolv
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Frameworks"
         # Встраиваем Info.plist в __TEXT бинаря: identifier подписи тогда
-        # стабилен и совпадает с Label launchd-plist'а (требование SMAppService).
+        # стабилен и совпадает с Label системного launchd plist.
         GENERATE_INFOPLIST_SECTION_IN_BINARY: YES
 
 schemes:

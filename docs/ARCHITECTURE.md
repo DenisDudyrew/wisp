@@ -1,56 +1,71 @@
-# Wisp — архитектура
+# Архитектура Wisp
 
-## Стек (MVP: Android + macOS Apple Silicon)
+Обновлено: 2026-12-02. Текущий статус платформ и готовности к релизу описан в [STATUS.md](STATUS.md).
 
-| Слой | Android | macOS |
-|------|---------|-------|
-| UI | Kotlin + Jetpack Compose | SwiftUI + menu bar app |
-| VPN-туннель | VpnService | Privileged helper (launchd daemon, root) + sing-box TUN/utun |
-| Proxy-ядро | sing-box (gomobile .aar) | sing-box CLI (запускается helper'ом от root) |
-| Хранилище | DataStore + EncryptedSharedPreferences | JSON-файлы `~/Library/Application Support/Wisp/` (0600) |
+## Границы версий
 
-### Почему на macOS не NetworkExtension
+- **v1:** macOS Apple Silicon. Текущая основная реализация и единственная платформа-кандидат на стабильный релиз.
+- **v2:** полноценные Android и Windows VPN-клиенты после стабилизации v1. Сейчас их каталоги содержат прототипы.
+- iOS и собственная серверная инфраструктура не входят в текущий план релиза.
 
-Entitlement `packet-tunnel-provider` — ограниченный: он должен быть авторизован provisioning profile, а его выдаёт только платный Apple Developer Program ($99/год). Ad-hoc подписанный Network Extension запустить нельзя: приложение откроется, но `NETunnelProviderManager` откажется сохранять конфигурацию. Плюс для раздачи вне App Store провайдер обязан быть system extension с Developer ID + notarization.
+## Слои v1 (macOS)
 
-Поэтому — подход Clash Verge / v2rayN: приложение через `SMAppService` регистрирует launchd daemon (`com.denisdudyrew.wisp.helper`), тот от root запускает `sing-box run` с конфигом, где `tun` inbound с `auto_route`/`strict_route` сам создаёт utun-интерфейс и маршруты. Пользователь один раз разрешает фоновый компонент в Системных настройках. Управление — по XPC (Mach service), helper принимает соединения только от процесса с bundle id приложения.
+```text
+SwiftUI UI
+  ├─ AppState, VPNManager, HelperClient
+  ├─ ConfigStore (пользовательские профили и подписки)
+  └─ UniFFI → wisp-core (Rust)
+       ├─ парсинг URI/подписок
+       └─ генерация sing-box конфигурации
 
-## Модули (Android)
+Installer PKG → launchd → WispHelper (daemon, root)
+  ├─ проверка XPC-клиента и параметров профилей
+  ├─ генерация sing-box конфига через Rust core
+  └─ sing-box CLI → tun inbound / маршруты / proxy outbounds
 
-```
-app/
-├── ui/             # Compose: экраны, дизайн-система
-├── core/           # парсеры конфигов, модели, хранилище
-├── smartengine/    # пробы, скоринг, auto-failover  ← ядро продукта
-├── tunnel/         # VpnService, мост к sing-box
-└── data/           # подписки, импорт, обновления
-```
-
-## Модули (macOS)
-
-```
-macos/
-├── Wisp/           # SwiftUI app: окно + menu bar, AppState, VPNManager, XPC-клиент
-├── Helper/         # privileged daemon: XPC-сервер, запуск/стоп sing-box CLI
-├── Shared/         # общий код app ↔ helper (XPC-протокол), файловый ConfigStore
-└── Frameworks/     # libwisp_core.a (Rust FFI), sing-box CLI (генерятся)
+Локальная статистика и состояние профилей ← sing-box Clash API (loopback, token)
 ```
 
-## SmartEngine — как выбирает конфиг
+### Rust-ядро
 
-1. **Probe**: параллельно по всем конфигам — handshake + HTTPS-запрос к реперным точкам (204 endpoint), таймаут ~3с
-2. **Score**: `score = w1·(1/latency) + w2·success_rate + w3·stability_history + w4·recency`
-3. **Connect**: лучший по скору; в фоне продолжаем мониторить
-4. **Failover**: при деградации (packet loss, рост latency, обрыв) — переключение на следующий по скору без разрыва
+`core/` содержит модели конфигураций, парсеры ссылок и подписок, генератор sing-box JSON и UniFFI API для Swift/Kotlin. Windows использует CLI-программу `windows/core-cli`, которая вызывает библиотеку ядра. Список поддерживаемых форматов ограничен стандартными URI для VLESS, VMess, Trojan, Shadowsocks, Hysteria2 и TUIC; YAML/Clash и внутренний формат v2rayN не разбираются.
 
-Пользователь видит только: «Подключено · быстрый сервер · 23 мс».
+### macOS-клиент
 
-## Кандидат на общий код
-SmartEngine и парсеры конфигов — переносимая логика. Вариант: вынести в Rust/Go библиотеку с биндингами (унификация поведения Android/macOS), решить на этапе 0.
+`macos/Wisp/` содержит SwiftUI-интерфейс и координацию приложения. `macos/Shared/` содержит XPC-контракт, общую конфигурацию и хранилище пользовательских данных. Секреты конфигураций хранятся в JSON в `~/Library/Application Support/Wisp/`; каталог имеет права `0700`, файлы — `0600`.
 
-## Безопасность
-- Конфиги в `~/Library/Application Support/Wisp/*.json` с правами 0600 (Keychain не используется: при ad-hoc подписи cdhash меняется каждую сборку, и macOS спрашивает пароль связки по каждой записи после каждого обновления), активный sing-box конфиг helper пишет в `/Library/Application Support/Wisp/` с правами 0600 root
-- Helper проверяет подпись XPC-клиента (designated requirement по bundle id; при переходе на Developer ID добавить `anchor apple generic` + Team ID)
-- Нет телеметрии по умолчанию
-- Аудит зависимостей (proxy-ядро = критичная поверхность)
-- macOS: ad-hoc подпись в CI без notarization — осознанно, опенсорс-раздача через GitHub Releases
+Для TUN используется привилегированный `WispHelper`, зарегистрированный установщиком в `/Library/LaunchDaemons`. Helper принимает команды по XPC только от исполняемого файла `/Applications/Wisp.app/Contents/MacOS/Wisp`, проверяет профильные параметры, строит конфигурацию вызовом Rust core, сохраняет её в `/Library/Application Support/Wisp/` с правами root-only и запускает приложенный sing-box CLI. При нормальной остановке sing-box должен очистить маршруты и интерфейс.
+
+Helper — граница привилегий и часть поверхности атаки. XPC проверяет активного пользователя, точный путь и code identifier клиента, а helper ограничивает число и размер параметров, генерирует конфиг и проверяет типы outbound и Clash API. PKG ставит bundle root-owned без прав записи для группы/остальных, чтобы обычный пользователь не мог заменить исполняемый файл. Ad-hoc подпись не устанавливает личность издателя; PKG не notarized. См. [план релиза](PLAN.md).
+
+## Smart Engine сейчас
+
+- В автоматических режимах конфигурация передаёт узлам sing-box `urltest`-группу, которая делает HTTPS-пробы через прокси и выбирает активную точку.
+- Режимы меняют tolerance и интервал повторных проверок.
+- Когда туннель отключён, macOS-клиент делает прямые TCP-пробы. Результаты сохраняются в `quality-history.json` без URI и endpoint-данных и используются для оценки/сортировки точек в интерфейсе.
+- Эта локальная история пока не является самостоятельным скоринговым движком, управляющим переключением внутри `urltest`.
+- Clash API доступен только на loopback и защищён случайным токеном запуска; приложение использует его для скорости трафика и задержки активной группы.
+
+## Маршрутизация и DNS
+
+В конфигурации используется sing-box TUN с `auto_route` и `strict_route`. Пользователь может задать домены для прямого подключения и домены, которые нужно направить через выбранный прокси или автоматическую группу. Per-app маршрутизации в текущей macOS-схеме нет.
+
+DNS настраивается в общем конфиге sing-box. Предрелизный runtime-план отдельно требует проверки утечек, IPv4/IPv6, локальных адресов и совпадающих доменных правил на реальной системе.
+
+URL подписки загружается в приложении через системный `/usr/bin/curl`: DNS-ответы фильтруются до соединения, `--resolve` закрепляет каждый запрос за выбранным публичным IP, а TLS проверяет исходное имя хоста. Прокси и автоматические редиректы отключены; same-origin HTTPS-переходы проверяются и разрешаются заново.
+
+## Маршрутизация российского трафика в v3
+
+После платформенной v2 планируется пользовательский режим, который по доменным и IP rule-set направляет выбранные назначения напрямую через сеть пользователя, а остальное оставляет в VPN. В прямом маршруте адрес назначения видит публичный IP интернет-провайдера. Это отдельное от действующих доменных исключений продуктовое направление; rule-set, DNS-путь, IPv4/IPv6, приоритеты ручных правил и поведение при недоступности обновлений нужно спроектировать и проверить до реализации. Маршрут напрямую не скрывает и не изменяет соединение самого клиента с VPN-сервером. Детальные критерии — в [PLAN.md](PLAN.md).
+
+## Платформы v2 (текущее состояние)
+
+- `android/`: Kotlin/Compose UI, Rust через UniFFI и защищённое хранилище профилей. Реального `VpnService` и запуска sing-box пока нет.
+- `windows/`: WPF UI, Rust CLI, DPAPI для профилей и sing-box CLI. Тестовый вариант запускает всё приложение с правами администратора; v2 должен перенести привилегии в более узкий компонент.
+
+## Сборка и доставка
+
+- `.github/workflows/macos.yml` собирает ad-hoc подписанный arm64 app, root-owned PKG, исходные архивы и SHA-256. Тег версии запускает сборку, а публикация GitHub Release требует отдельного ручного запуска workflow. Пакет устанавливает app в `/Applications/Wisp.app`, launchd plist в `/Library/LaunchDaemons`, а helper остаётся внутри защищённого app bundle. Apple Developer ID и notarization не используются, поэтому Gatekeeper потребует ручного подтверждения, а подпись не называет издателя.
+- `.github/workflows/android.yml` создаёт debug APK.
+- `.github/workflows/windows.yml` создаёт тестовый Windows x64 bundle.
+- Для стабильного v1 планируется отдельная версия/tag-сборка и проверяемые релизные артефакты. Подробно — в [PLAN.md](PLAN.md).

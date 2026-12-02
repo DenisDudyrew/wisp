@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+
+PLIST="/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.v5.plist"
+/usr/sbin/chown root:wheel "$PLIST"
+/bin/chmod 644 "$PLIST"
+
+# Register the on-demand Mach service. The helper is launched only when the
+# app connects to its service; it does not start a tunnel at login.
+/bin/launchctl bootstrap system "$PLIST"
+
+exit 0

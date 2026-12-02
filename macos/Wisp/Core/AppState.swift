@@ -58,7 +58,7 @@ final class AppState: ObservableObject {
         vpn.$state
             .sink { [weak self] state in
                 if state == .on {
-                    self?.stats.start()
+                    self?.stats.start(secret: self?.vpn.clashAPIToken)
                 } else {
                     self?.stats.stop()
                 }
@@ -70,6 +70,13 @@ final class AppState: ObservableObject {
                 try? await Task.sleep(for: .seconds(12 * 60 * 60))
                 guard !Task.isCancelled else { return }
                 await self?.refreshSubscriptions()
+            }
+        }
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard !Task.isCancelled, let self, self.vpn.state == .off else { continue }
+                self.refreshPings()
             }
         }
     }
@@ -104,20 +111,33 @@ final class AppState: ObservableObject {
         }
         guard vpn.state == .off || vpn.state == .disconnecting else { return }
         Task {
-            let measured = await withTaskGroup(of: (String, Int?).self) { group in
+            let measured = await withTaskGroup(of: (id: String, latencyMs: Int?).self) { group in
                 for cfg in targets {
                     group.addTask {
-                        (cfg.id, await LatencyProbe.measure(host: cfg.server, port: cfg.port))
+                        (id: cfg.id, latencyMs: await LatencyProbe.measure(host: cfg.server, port: cfg.port))
                     }
                 }
-                var result: [String: Int] = [:]
+                var result: [(id: String, latencyMs: Int?)] = []
                 for await (id, ms) in group {
-                    if let ms { result[id] = ms }
+                    result.append((id: id, latencyMs: ms))
                 }
                 return result
             }
-            pings = measured
+            pings = Dictionary(uniqueKeysWithValues: measured.compactMap { sample in
+                sample.latencyMs.map { (sample.id, $0) }
+            })
+            QualityHistoryStore.shared.record(measured)
+            chooseBestHistoricalPoint()
         }
+    }
+
+    private func chooseBestHistoricalPoint() {
+        guard smartMode != .manual else { return }
+        let best = configs.max { left, right in
+            (QualityHistoryStore.shared.score(for: left.id) ?? -Double.infinity)
+                < (QualityHistoryStore.shared.score(for: right.id) ?? -Double.infinity)
+        }
+        if let best { selectedId = best.id }
     }
 
     func importFromClipboard() {
@@ -130,6 +150,10 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func importText(_ text: String) async -> Bool {
+        guard text.utf8.count <= 4 * 1024 * 1024 else {
+            importError = "Импортируемые данные превышают лимит 4 МБ"
+            return false
+        }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: trimmed),
            url.scheme?.lowercased() == "https",

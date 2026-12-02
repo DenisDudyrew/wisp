@@ -1,7 +1,7 @@
 import Foundation
 
 /// Живые метрики из Clash API sing-box, запущенного privileged helper'ом
-/// (127.0.0.1:19090, без авторизации). WebSocket /traffic даёт байты/сек,
+/// (127.0.0.1:19090, с одноразовым токеном). WebSocket /traffic даёт байты/сек,
 /// /proxies — задержку активного outbound.
 @MainActor
 final class ClashMonitor: ObservableObject {
@@ -13,6 +13,7 @@ final class ClashMonitor: ObservableObject {
     private var webSocketTask: URLSessionWebSocketTask?
     private var pollTask: Task<Void, Never>?
     private var running = false
+    private var secret: String?
 
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -20,8 +21,9 @@ final class ClashMonitor: ObservableObject {
         return URLSession(configuration: config)
     }()
 
-    func start() {
+    func start(secret: String?) {
         guard !running else { return }
+        self.secret = secret
         running = true
         openWebSocket(attempt: 0)
         startDelayPolling()
@@ -36,13 +38,16 @@ final class ClashMonitor: ObservableObject {
         downMbps = nil
         upMbps = nil
         activeDelayMs = nil
+        secret = nil
     }
 
     // MARK: - WebSocket /traffic
 
     private func openWebSocket(attempt: Int) {
         guard running, let url = URL(string: "ws://\(base)/traffic") else { return }
-        let task = session.webSocketTask(with: url)
+        var request = URLRequest(url: url)
+        if let secret { request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization") }
+        let task = session.webSocketTask(with: request)
         webSocketTask = task
         task.resume()
         receive(task, attempt: attempt)
@@ -101,7 +106,9 @@ final class ClashMonitor: ObservableObject {
     private func pollDelay() async {
         guard running, let url = URL(string: "http://\(base)/proxies") else { return }
         do {
-            let (data, _) = try await session.data(from: url)
+            var request = URLRequest(url: url)
+            if let secret { request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization") }
+            let (data, _) = try await session.data(for: request)
             guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let proxies = root["proxies"] as? [String: [String: Any]] else { return }
             let tag = (proxies["wisp-auto"]?["now"] as? String)

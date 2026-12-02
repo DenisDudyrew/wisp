@@ -10,30 +10,55 @@ concurrency:
 on:
   push:
     branches: [main]
+    tags: ['v1.*']
     paths:
       - 'core/**'
       - 'macos/**'
       - 'scripts/**'
+      - 'LICENSE'
+      - 'docs/THIRD_PARTY_NOTICES.md'
       - '.github/workflows/macos.yml'
+      - 'packaging/macos/**'
   pull_request:
     paths:
       - 'core/**'
       - 'macos/**'
       - 'scripts/**'
+      - 'LICENSE'
+      - 'docs/THIRD_PARTY_NOTICES.md'
+      - '.github/workflows/macos.yml'
+      - 'packaging/macos/**'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a GitHub Release from the selected version tag
+        required: true
+        type: boolean
+        default: false
 
 env:
   SINGBOX_VERSION: v1.14.6
+  SINGBOX_COMMIT: a713aee3058f97f3facc98e85244a3e73c82dca1
 
 jobs:
   build:
     runs-on: macos-15
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      - name: Validate stable v1 tag
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v1\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tags must use the stable v1.x.y format" >&2
+            exit 1
+          fi
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: aarch64-apple-darwin
 
@@ -43,13 +68,13 @@ jobs:
           workspaces: core
 
       - name: Go toolchain
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.27'
+          go-version: '1.27.4'
           cache: false
 
       - name: Go module cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/go/pkg/mod
@@ -59,14 +84,57 @@ jobs:
       - name: Test wisp-core
         run: cargo test --manifest-path core/Cargo.toml --locked
 
+      - name: Test subscription URL and address policy
+        run: |
+          swiftc -o "$RUNNER_TEMP/SubscriptionFetcherSecurityTests" \
+            macos/Shared/SubscriptionFetcher.swift \
+            macos/Tests/SubscriptionFetcherSecurityTests.swift
+          "$RUNNER_TEMP/SubscriptionFetcherSecurityTests"
+
+      - name: Archive locked Rust dependency sources
+        run: |
+          mkdir -p dist
+          cd core
+          cargo vendor --locked "$RUNNER_TEMP/wisp-rust-vendor" > /dev/null
+          tar -czf "$GITHUB_WORKSPACE/dist/wisp-rust-dependencies-source.tar.gz" \
+            -C "$RUNNER_TEMP/wisp-rust-vendor" .
+          cd "$GITHUB_WORKSPACE/dist"
+          shasum -a 256 wisp-rust-dependencies-source.tar.gz \
+            > wisp-rust-dependencies-source.tar.gz.sha256
+
       - name: Install uniffi-bindgen
         run: cargo install uniffi --version 0.33.0 --locked --features cli
 
       - name: Build wisp-core (Rust → staticlib + Swift bindings)
         run: scripts/build-core.sh
 
+      - name: Generate Rust dependency notices
+        run: |
+          cargo install cargo-about --version 0.9.3 --locked --features cli
+          cd core
+          cargo about generate about.hbs > ../macos/Wisp/Resources/Licenses/rust-third-party.md
+
       - name: Build sing-box CLI (${{ env.SINGBOX_VERSION }})
         run: scripts/build-singbox.sh
+
+      - name: Prepare third-party notices and corresponding source
+        run: |
+          mkdir -p macos/Wisp/Resources/Licenses dist
+          cp LICENSE macos/Wisp/Resources/Licenses/wisp.txt
+          cp docs/THIRD_PARTY_NOTICES.md macos/Wisp/Resources/Licenses/THIRD_PARTY_NOTICES.md
+          cp vendor/sing-box/LICENSE macos/Wisp/Resources/Licenses/sing-box.txt
+          git -C vendor/sing-box archive --format=tar "$SINGBOX_COMMIT" \
+            | gzip -n > "dist/sing-box-${SINGBOX_VERSION}-source.tar.gz"
+          go install github.com/google/go-licenses/v2@v2.0.1
+          cd vendor/sing-box
+          export GOFLAGS='-tags=with_gvisor,with_quic,with_grpc,with_utls,with_clash_api'
+          "$HOME/go/bin/go-licenses" check ./cmd/sing-box
+          "$HOME/go/bin/go-licenses" report ./cmd/sing-box \
+            > "$GITHUB_WORKSPACE/dist/sing-box-go-licenses.csv"
+          "$HOME/go/bin/go-licenses" save ./cmd/sing-box \
+            --save_path="$RUNNER_TEMP/sing-box-go-licenses"
+          cp -R "$RUNNER_TEMP/sing-box-go-licenses" \
+            "$GITHUB_WORKSPACE/macos/Wisp/Resources/Licenses/go"
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -74,92 +142,111 @@ jobs:
       - name: Generate Xcode project
         run: cd macos && xcodegen
 
-      - name: xcodebuild (unsigned)
+      - name: Build app unsigned
         run: |
           cd macos
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then VERSION="0.0.${GITHUB_RUN_NUMBER}"; fi
           xcodebuild -project Wisp.xcodeproj -scheme Wisp \
             -configuration Release \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath build \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      # Ad-hoc подпись: проект опенсорсный и раздаётся через GitHub Releases/artifacts,
-      # поэтому Developer ID и notarization осознанно не используются —
-      # пользователям достаточно `xattr -cr /Applications/Wisp.app` (инструкция в README).
-      # NetworkExtension не используется (туннель — privileged helper + sing-box CLI),
-      # поэтому ограниченные entitlements и платный аккаунт не нужны.
-      # Порядок важен: сначала вложенные бинарники, затем контейнер .app.
-      - name: Ad-hoc codesign (helper + sing-box + Wisp.app)
+      - name: Ad-hoc sign and verify app bundle
         run: |
           APP="macos/build/Build/Products/Release/Wisp.app"
           LS_DIR="$APP/Contents/Library/LaunchServices"
+          mkdir -p "$APP/Contents/Resources/Licenses"
+          cp -R macos/Wisp/Resources/Licenses/. "$APP/Contents/Resources/Licenses/"
           codesign --force --sign - "$LS_DIR/sing-box"
-          # Идентификатор подписи helper'а обязан совпадать с Label в launchd-plist'е,
-          # иначе SMAppService возвращает .notFound (компонент «не найден»).
-          # Явный -i нужен, т.к. у unsigned-бинаря без встроенного Info.plist
-          # codesign выводит идентификатор ненадёжно.
-          codesign --force --sign - -i com.denisdudyrew.wisp.helper.v2 "$LS_DIR/com.denisdudyrew.wisp.helper"
+          codesign --force --sign - -i com.denisdudyrew.wisp.helper.v5 "$LS_DIR/com.denisdudyrew.wisp.helper"
           codesign --force --deep --sign - "$APP"
+          test -x "$APP/Contents/MacOS/Wisp"
+          test -x "$LS_DIR/com.denisdudyrew.wisp.helper"
+          test -x "$LS_DIR/sing-box"
+          test -f "$APP/Contents/Resources/Licenses/sing-box.txt"
+          test -s "$APP/Contents/Resources/Licenses/wisp.txt"
+          test -s "$APP/Contents/Resources/Licenses/THIRD_PARTY_NOTICES.md"
+          test -s "$APP/Contents/Resources/Licenses/rust-third-party.md"
+          test -d "$APP/Contents/Resources/Licenses/go"
+          test "$(find "$APP/Contents/Resources/Licenses/go" -type f | wc -l | tr -d ' ')" -gt 0
+          HELPER_SIGNATURE="$(codesign -dv "$LS_DIR/com.denisdudyrew.wisp.helper" 2>&1)"
+          [[ "$HELPER_SIGNATURE" == *'Identifier=com.denisdudyrew.wisp.helper.v5'* ]]
+          codesign --verify --deep --strict --verbose=2 "$APP"
 
-      - name: Verify bundle layout + codesign
+      - name: Build root-owned installer package
         run: |
           APP="macos/build/Build/Products/Release/Wisp.app"
-          test -x "$APP/Contents/Library/LaunchServices/sing-box"
-          test -x "$APP/Contents/Library/LaunchServices/com.denisdudyrew.wisp.helper"
-          test -f "$APP/Contents/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.plist"
-          codesign -dv "$APP/Contents/Library/LaunchServices/com.denisdudyrew.wisp.helper" 2>&1 | grep -q "Identifier=com.denisdudyrew.wisp.helper.v2"
-          codesign --verify --verbose "$APP"
+          STAGE="$RUNNER_TEMP/wisp-pkg-root"
+          mkdir -p "$STAGE/Applications" "$STAGE/Library/LaunchDaemons" dist
+          ditto --noextattr --norsrc "$APP" "$STAGE/Applications/Wisp.app"
+          cp macos/Helper/com.denisdudyrew.wisp.helper.plist \
+            "$STAGE/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.v5.plist"
+          xattr -cr "$STAGE"
+          codesign --verify --deep --strict --verbose=2 "$STAGE/Applications/Wisp.app"
+          sudo chown -R root:wheel "$STAGE/Applications/Wisp.app" "$STAGE/Library/LaunchDaemons"
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then VERSION="0.0.${GITHUB_RUN_NUMBER}"; fi
+          pkgbuild --root "$STAGE" \
+            --scripts packaging/macos/scripts \
+            --component-plist packaging/macos/components.plist \
+            --identifier com.denisdudyrew.wisp.pkg \
+            --version "$VERSION" \
+            --install-location / \
+            --ownership preserve \
+            "dist/Wisp-${GITHUB_REF_NAME}.pkg"
+          (cd dist && shasum -a 256 "Wisp-${GITHUB_REF_NAME}.pkg" \
+            > "Wisp-${GITHUB_REF_NAME}.pkg.sha256")
+          SOURCE_DIR="wisp-${GITHUB_REF_NAME//\//-}"
+          git archive --format=tar --prefix="$SOURCE_DIR/" HEAD \
+            | gzip -n > "dist/${SOURCE_DIR}-source.tar.gz"
+          (cd dist && shasum -a 256 "${SOURCE_DIR}-source.tar.gz" \
+            > "${SOURCE_DIR}-source.tar.gz.sha256")
+          (cd dist && shasum -a 256 "sing-box-${SINGBOX_VERSION}-source.tar.gz" \
+            > "sing-box-${SINGBOX_VERSION}-source.tar.gz.sha256")
 
-      - name: Package dmg
+      - name: Inspect package payload
+        run: pkgutil --payload-files "dist/Wisp-${GITHUB_REF_NAME}.pkg"
+
+      - name: Reject AppleDouble sidecar files
         run: |
-          mkdir -p dmg-root dist
-          cp -R "macos/build/Build/Products/Release/Wisp.app" dmg-root/
-          ln -s /Applications dmg-root/Applications
-          cat > dmg-root/Установка.txt <<'EOF'
-          Установка Wisp
+          if pkgutil --payload-files "dist/Wisp-${GITHUB_REF_NAME}.pkg" | grep -E '(^|/)\._'; then
+            echo "Package contains AppleDouble sidecar files" >&2
+            exit 1
+          fi
 
-          1. Перетащите Wisp.app в Applications.
-          2. Для открытой сборки без Apple Developer ID снимите метку загрузки:
-             xattr -dr com.apple.quarantine /Applications/Wisp.app
-          3. Откройте Wisp из папки Applications.
-          4. При первом подключении macOS один раз попросит разрешить фоновый
-             компонент Wisp: Системные настройки → Основные →
-             «Объекты входа и расширения» → включите Wisp, затем нажмите
-             «Подключить» ещё раз. Он нужен, чтобы запустить sing-box
-             от root и поднять TUN-туннель.
-
-          Эта сборка подписана ad-hoc и не нотариализована Apple.
-          EOF
-          hdiutil create -volname Wisp -srcfolder dmg-root \
-            -ov -format UDZO dist/Wisp.dmg
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v7
         with:
-          name: Wisp-macOS-arm64
-          path: dist/Wisp.dmg
+          name: Wisp-macOS-arm64-${{ github.ref_name }}
+          path: dist/*
           retention-days: 14
 
   release:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v1.')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download DMG artifact
-        uses: actions/download-artifact@v4
+      - name: Download installer artifact
+        uses: actions/download-artifact@v8
         with:
-          name: Wisp-macOS-arm64
+          name: Wisp-macOS-arm64-${{ github.ref_name }}
 
-      - name: Publish GitHub release
+      - name: Publish tagged GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="macos-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" Wisp.dmg \
+          SOURCE_DIR="wisp-${GITHUB_REF_NAME//\//-}"
+          gh release create "$GITHUB_REF_NAME" Wisp-*.pkg Wisp-*.pkg.sha256 \
+            "$SOURCE_DIR-source.tar.gz" "$SOURCE_DIR-source.tar.gz.sha256" \
+            wisp-rust-dependencies-source.tar.gz wisp-rust-dependencies-source.tar.gz.sha256 \
+            sing-box-*-source.tar.gz sing-box-*-source.tar.gz.sha256 \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Wisp macOS build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" \
-            --target "$GITHUB_SHA" \
-            --notes "Automated ad-hoc signed, non-notarized macOS arm64 build from commit ${GITHUB_SHA}. See Установка.txt inside the DMG for first-launch steps."
+            --title "Wisp $GITHUB_REF_NAME" \
+            --generate-notes

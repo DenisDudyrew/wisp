@@ -1,0 +1,19 @@
+# Third-party Rust licenses
+
+This file lists Rust crate licenses included in Wisp's macOS Apple Silicon build.
+The dependency graph is evaluated for `aarch64-apple-darwin`; build-only and
+development-only dependencies are excluded. Review the license and crate
+versions again whenever `Cargo.lock` changes.
+
+{{#each licenses}}
+## {{name}} ({{id}})
+
+Used by:
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}
+{{/each}}
+
+```text
+{{{text}}}
+```
+{{/each}}

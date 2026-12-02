@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<!-- Приложению больше не нужны entitlements: NetworkExtension удалён,
-     App Group / keychain-access-groups требовали provisioning profile
-     (платный Apple Developer Program). Сборка подписывается ad-hoc. -->
+<!-- Нет ограниченных entitlements: исходники и сборки распространяются
+     открыто, а код подписывается ad-hoc без подтверждённого издателя. -->
 <dict/>
 </plist>

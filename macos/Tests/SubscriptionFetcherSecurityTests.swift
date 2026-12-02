@@ -1,0 +1,94 @@
+import Foundation
+
+@main
+enum SubscriptionFetcherSecurityTests {
+    static func main() async {
+        check(SubscriptionFetcher.isPublicIPv4([8, 8, 8, 8]), "public IPv4 was rejected")
+        for address: [UInt8] in [
+            [0, 0, 0, 0], [10, 1, 2, 3], [100, 64, 0, 1], [127, 0, 0, 1],
+            [169, 254, 1, 1], [172, 16, 0, 1], [192, 0, 2, 1], [192, 168, 1, 1],
+            [198, 18, 0, 1], [203, 0, 113, 1], [224, 0, 0, 1], [240, 0, 0, 1],
+        ] {
+            check(!SubscriptionFetcher.isPublicIPv4(address), "reserved IPv4 was accepted: \(address)")
+        }
+
+        check(SubscriptionFetcher.isPublicIPv6([0x20, 0x01, 0x48, 0x60] + Array(repeating: 0, count: 11) + [0x88]),
+              "global IPv6 was rejected")
+        check(SubscriptionFetcher.isPublicIPv6(Array(repeating: 0, count: 10) + [0xff, 0xff, 8, 8, 8, 8]),
+              "public IPv4-mapped IPv6 was rejected")
+        for address: [UInt8] in [
+            [0xfc] + Array(repeating: 0, count: 15),
+            [0xfe, 0x80] + Array(repeating: 0, count: 14),
+            [0xff, 0x02] + Array(repeating: 0, count: 14),
+            [0x20, 0x01, 0x0d, 0xb8] + Array(repeating: 0, count: 12),
+            [0x20, 0x01, 0x00, 0x00] + Array(repeating: 0, count: 12),
+            [0x20, 0x01, 0x00, 0x02] + Array(repeating: 0, count: 12),
+            [0x20, 0x02] + Array(repeating: 0, count: 14),
+            [0x3f, 0xff] + Array(repeating: 0, count: 14),
+            Array(repeating: 0, count: 10) + [0xff, 0xff, 127, 0, 0, 1],
+        ] {
+            check(!SubscriptionFetcher.isPublicIPv6(address), "reserved IPv6 was accepted: \(address)")
+        }
+
+        let origin = URL(string: "https://example.com:8443/subscription")!
+        check(SubscriptionFetcher.validHTTPSURL(origin), "valid HTTPS URL was rejected")
+        check(!SubscriptionFetcher.validHTTPSURL(URL(string: "http://example.com")!), "HTTP URL was accepted")
+        check(!SubscriptionFetcher.validHTTPSURL(URL(string: "https://user:pass@example.com")!), "URL credentials were accepted")
+        check(!SubscriptionFetcher.validHTTPSURL(URL(string: "https://127.0.0.1")!), "IP literal was accepted")
+        check(!SubscriptionFetcher.validHTTPSURL(URL(string: "https://0x7f000001")!), "noncanonical IP literal was accepted")
+        check(!SubscriptionFetcher.validHTTPSURL(URL(string: "https://internal")!), "single-label DNS name was accepted")
+        check(!SubscriptionFetcher.validHTTPSURL(URL(string: "https://example..com")!), "empty DNS label was accepted")
+        check(!SubscriptionFetcher.validHTTPSURL(URL(string: "https://-bad.example")!), "invalid DNS label was accepted")
+        check(!SubscriptionFetcher.validHTTPSURL(URL(string: "https://localhost")!), "localhost was accepted")
+
+        check(SubscriptionFetcher.isAllowedRedirect(URL(string: "https://example.com:8443/new")!, from: origin),
+              "same-origin redirect was rejected")
+        check(!SubscriptionFetcher.isAllowedRedirect(URL(string: "https://other.example:8443/new")!, from: origin),
+              "cross-host redirect was accepted")
+        check(!SubscriptionFetcher.isAllowedRedirect(URL(string: "https://example.com/new")!, from: origin),
+              "cross-port redirect was accepted")
+        check(!SubscriptionFetcher.isAllowedRedirect(URL(string: "http://example.com:8443/new")!, from: origin),
+              "HTTP redirect was accepted")
+
+        let curlConfig = SubscriptionFetcher.makeCurlConfig(
+            url: origin,
+            host: "example.com",
+            address: "8.8.8.8",
+            bodyURL: URL(fileURLWithPath: "/private/tmp/wisp-subscription-test/body"),
+            timeout: 12
+        )
+        check(curlConfig.contains("resolve = \"example.com:8443:8.8.8.8\""),
+              "curl request was not pinned to the validated IP")
+        check(curlConfig.contains("url = \"https://example.com:8443/subscription\""),
+              "original hostname was not retained for TLS")
+        check(curlConfig.contains("proxy = \"\""), "environment proxy was not disabled")
+        check(curlConfig.contains("globoff"), "URL glob expansion was not disabled")
+        check(curlConfig.contains("disallow-username-in-url"), "curl URL credentials were not disabled")
+        check(curlConfig.contains("max-filesize = 4194304"), "curl size limit is missing")
+        check(curlConfig.contains("max-time = 12"), "curl timeout is missing")
+
+        do {
+            _ = try SubscriptionFetcher.resolvePublicAddresses(for: "localhost")
+            fatalError("localhost DNS resolution was accepted")
+        } catch SubscriptionFetcher.FetchError.unsafeAddress {
+            // Expected: every localhost address is private or loopback.
+        } catch {
+            fatalError("localhost resolution failed for an unexpected reason: \(error)")
+        }
+
+        do {
+            _ = try await SubscriptionFetcher.fetch(URL(string: "https://127.0.0.1/subscription")!)
+            fatalError("literal loopback URL was fetched")
+        } catch SubscriptionFetcher.FetchError.invalidURL {
+            // Expected: IP literals are rejected before launching curl.
+        } catch {
+            fatalError("loopback URL failed for an unexpected reason: \(error)")
+        }
+
+        print("SubscriptionFetcher security checks passed")
+    }
+
+    private static func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+        guard condition() else { fatalError(message) }
+    }
+}

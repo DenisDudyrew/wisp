@@ -239,7 +239,8 @@ pub fn smart_config_json(
     }
 
     json!({
-        "log": { "level": "info", "timestamp": true },
+        // Avoid recording destination metadata and connection activity in root logs.
+        "log": { "level": "warn", "timestamp": true },
         "dns": {
             "servers": [
                 { "type": "https", "tag": "remote", "server": "8.8.8.8", "detour": final_tag },

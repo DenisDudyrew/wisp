@@ -13,6 +13,9 @@ use crate::model::Config;
 
 /// Parse a single share-link URI into a Config.
 pub fn parse_uri(uri: &str) -> Result<Config, WispError> {
+    if uri.len() > crate::limits::MAX_PROFILE_URI_BYTES {
+        return Err(WispError::InputTooLarge);
+    }
     let trimmed = uri.trim();
     let scheme = trimmed
         .split("://")
