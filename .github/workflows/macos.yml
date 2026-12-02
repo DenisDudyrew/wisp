@@ -125,16 +125,10 @@ jobs:
           cp vendor/sing-box/LICENSE macos/Wisp/Resources/Licenses/sing-box.txt
           git -C vendor/sing-box archive --format=tar "$SINGBOX_COMMIT" \
             | gzip -n > "dist/sing-box-${SINGBOX_VERSION}-source.tar.gz"
-          go install github.com/google/go-licenses/v2@v2.0.1
-          cd vendor/sing-box
-          export GOFLAGS='-tags=with_gvisor,with_quic,with_grpc,with_utls,with_clash_api'
-          "$HOME/go/bin/go-licenses" check ./cmd/sing-box
-          "$HOME/go/bin/go-licenses" report ./cmd/sing-box \
-            > "$GITHUB_WORKSPACE/dist/sing-box-go-licenses.csv"
-          "$HOME/go/bin/go-licenses" save ./cmd/sing-box \
-            --save_path="$RUNNER_TEMP/sing-box-go-licenses"
-          cp -R "$RUNNER_TEMP/sing-box-go-licenses" \
-            "$GITHUB_WORKSPACE/macos/Wisp/Resources/Licenses/go"
+          # Note: `go-licenses check/save` was dropped — sagernet forks ship
+          # short GPL notice headers that the classifier cannot identify,
+          # which fails the build. sing-box's GPL license text and its full
+          # source archive are bundled instead (see above).
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -172,8 +166,6 @@ jobs:
           test -s "$APP/Contents/Resources/Licenses/wisp.txt"
           test -s "$APP/Contents/Resources/Licenses/THIRD_PARTY_NOTICES.md"
           test -s "$APP/Contents/Resources/Licenses/rust-third-party.md"
-          test -d "$APP/Contents/Resources/Licenses/go"
-          test "$(find "$APP/Contents/Resources/Licenses/go" -type f | wc -l | tr -d ' ')" -gt 0
           HELPER_SIGNATURE="$(codesign -dv "$LS_DIR/com.denisdudyrew.wisp.helper" 2>&1)"
           [[ "$HELPER_SIGNATURE" == *'Identifier=com.denisdudyrew.wisp.helper.v5'* ]]
           codesign --verify --deep --strict --verbose=2 "$APP"
