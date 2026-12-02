@@ -179,6 +179,14 @@ jobs:
           cp macos/Helper/com.denisdudyrew.wisp.helper.plist \
             "$STAGE/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.v5.plist"
           xattr -cr "$STAGE"
+          # Reject real AppleDouble junk in the source tree. Note: pkgbuild
+          # always serializes xattrs (incl. irremovable com.apple.provenance)
+          # as ._ sidecars in the payload listing, so the payload itself
+          # cannot be used for this check.
+          if find "$STAGE" -name '._*' -print -quit | grep -q .; then
+            echo "Staging tree contains AppleDouble sidecar files" >&2
+            exit 1
+          fi
           codesign --verify --deep --strict --verbose=2 "$STAGE/Applications/Wisp.app"
           sudo chown -R root:wheel "$STAGE/Applications/Wisp.app" "$STAGE/Library/LaunchDaemons"
           VERSION="${GITHUB_REF_NAME#v}"
@@ -203,13 +211,6 @@ jobs:
 
       - name: Inspect package payload
         run: pkgutil --payload-files "dist/Wisp-${GITHUB_REF_NAME}.pkg"
-
-      - name: Reject AppleDouble sidecar files
-        run: |
-          if pkgutil --payload-files "dist/Wisp-${GITHUB_REF_NAME}.pkg" | grep -E '(^|/)\._'; then
-            echo "Package contains AppleDouble sidecar files" >&2
-            exit 1
-          fi
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v7
