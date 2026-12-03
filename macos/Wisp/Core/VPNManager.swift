@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Управление VPN-туннелем через privileged helper (launchd daemon + sing-box CLI).
@@ -5,17 +6,23 @@ import Foundation
 /// NetworkExtension не используется: системный PKG устанавливает root-owned
 /// launchd helper, который запускает sing-box и его TUN-маршруты. Это позволяет
 /// распространять исходники и ad-hoc сборки без покупки Apple Developer аккаунта.
-///
-/// Публичный API (state / connectedAt / connect / disconnect / toggle) не изменился
-/// относительно NE-версии — UI не тронут.
 @MainActor
 final class VPNManager: ObservableObject {
     enum State: Equatable {
         case off
         case connecting
+        case verifying
         case on
+        case degraded(String)
         case disconnecting
         case error(String)
+
+        var canDisconnect: Bool {
+            switch self {
+            case .verifying, .on, .degraded: true
+            default: false
+            }
+        }
     }
 
     static let shared = VPNManager()
@@ -32,6 +39,8 @@ final class VPNManager: ObservableObject {
     private var pollTask: Task<Void, Never>?
     /// true, пока идёт connect/disconnect — поллер в это время состояние не трогает.
     private var busy = false
+    // Discard a poll reply that was requested before a start/stop operation.
+    private var operation = UUID()
 
     private init() {
         pollTask = Task { [weak self] in
@@ -57,6 +66,7 @@ final class VPNManager: ObservableObject {
             return
         }
         busy = true
+        operation = UUID()
         defer { busy = false }
         state = .connecting
         do {
@@ -74,9 +84,7 @@ final class VPNManager: ObservableObject {
                 directDomains: directDomains,
                 proxyDomains: proxyDomains
             )
-            clashAPIToken = result.apiToken
-            connectedAt = result.startedAt
-            state = .on
+            verifySession(startedAt: result.startedAt, token: result.apiToken)
         } catch {
             clashAPIToken = nil
             // Сбой старта тоже говорит о качестве точки — учитываем в истории.
@@ -88,14 +96,14 @@ final class VPNManager: ObservableObject {
     func disconnect() {
         guard !busy else { return }
         busy = true
+        operation = UUID()
         state = .disconnecting
         Task {
             defer { self.busy = false }
             do {
                 try await helper.stop()
             } catch {
-                clashAPIToken = nil
-                state = .error(error.localizedDescription)
+                state = clashAPIToken == nil ? .error(error.localizedDescription) : .degraded(error.localizedDescription)
                 return
             }
             state = .off
@@ -105,33 +113,41 @@ final class VPNManager: ObservableObject {
 
     func toggle() async {
         switch state {
-        case .on, .connecting: disconnect()
+        case .verifying, .on, .degraded: disconnect()
         case .off, .error: await connect()
-        case .disconnecting: break
+        case .connecting, .disconnecting: break
         }
+    }
+
+    func reportHealth(_ healthy: Bool, for token: String) {
+        guard clashAPIToken == token, state.canDisconnect else { return }
+        let next: State = healthy ? .on : .degraded("Туннель запущен, но проверка трафика не прошла")
+        if next != state { state = next }
+    }
+
+    private func verifySession(startedAt: Date, token: String) {
+        clashAPIToken = token
+        connectedAt = startedAt
+        state = .verifying
     }
 
     /// Подтягивает состояние из helper'а: туннель мог остаться запущенным
     /// между запусками приложения или упасть сам.
     private func syncFromHelper() async {
-        guard let status = try? await helper.status() else { return }
-        switch (status.running, state) {
-        case (true, .off), (true, .error):
-            state = .on
-            connectedAt = status.startedAt ?? Date()
-            clashAPIToken = status.apiToken
-        case (true, .on):
-            if connectedAt == nil { connectedAt = status.startedAt }
-            clashAPIToken = status.apiToken
-        case (false, .on), (false, .connecting):
+        let requestedDuring = operation
+        guard let status = try? await helper.status(),
+              !busy, operation == requestedDuring else { return }
+        if status.running, let token = status.apiToken {
+            if !state.canDisconnect || clashAPIToken != token {
+                verifySession(startedAt: status.startedAt ?? Date(), token: token)
+            }
+        } else if !status.running, state.canDisconnect {
             clashAPIToken = nil
             if let lastError = status.lastError {
                 state = .error(lastError)
             } else {
                 state = .off
             }
-        default:
-            break
         }
     }
 }

@@ -23,8 +23,10 @@ import javax.crypto.spec.GCMParameterSpec
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import uniffi.wisp_core.ConfigInfo
+import uniffi.wisp_core.SkippedProfiles
+import uniffi.wisp_core.SubscriptionImport
 import uniffi.wisp_core.parseConfig
-import uniffi.wisp_core.parseSubscriptionContent
+import uniffi.wisp_core.parseSubscriptionReport
 import uniffi.wisp_core.singboxSmartConfig
 
 private val modes = listOf("auto", "speed", "stability", "manual")
@@ -102,9 +104,11 @@ private fun WispScreen() {
             TextButton(onClick = {
                 scope.launch {
                     try {
-                        val imported = importConfigs(importText)
+                        val report = importConfigs(importText)
+                        val imported = report.configs
+                        val warning = report.skipped.importWarning()
                         if (imported.isEmpty()) {
-                            message = "В источнике не найдено поддерживаемых конфигов"
+                            message = warning ?: "В источнике не найдено поддерживаемых конфигов"
                         } else {
                             val updated = (configs + imported).distinctBy { it.id }
                             withContext(Dispatchers.IO) {
@@ -113,7 +117,7 @@ private fun WispScreen() {
                             configs = updated
                             selected = selected ?: configs.firstOrNull()?.rawUri
                             updateSmartConfig(configs, selected, mode) { smartConfig = it }
-                            message = "Добавлено точек: ${imported.size}"
+                            message = listOfNotNull("Добавлено точек: ${imported.size}", warning).joinToString("\n")
                             importText = ""
                             showImport = false
                         }
@@ -127,7 +131,21 @@ private fun WispScreen() {
     )
 }
 
-private suspend fun importConfigs(source: String): List<ConfigInfo> {
+private fun SkippedProfiles.importWarning(): String? {
+    fun describe(reason: String, count: UInt, lines: List<UInt>): String? {
+        if (count == 0u) return null
+        val suffix = if (count > lines.size.toUInt()) ", …" else ""
+        return "$reason — $count (строки ${lines.joinToString()}$suffix)"
+    }
+    val reasons = listOfNotNull(
+        describe("неподдерживаемый транспорт", unsupportedTransport, unsupportedTransportLines),
+        describe("неподдерживаемый формат ссылки", unsupportedScheme, unsupportedSchemeLines),
+        describe("некорректная конфигурация", invalid, invalidLines),
+    )
+    return if (reasons.isEmpty()) null else "Пропущенные точки: ${reasons.joinToString()}"
+}
+
+private suspend fun importConfigs(source: String): SubscriptionImport {
     val value = source.trim()
     if (value.startsWith("https://", ignoreCase = true)) {
         return withContext(Dispatchers.IO) {
@@ -137,11 +155,11 @@ private suspend fun importConfigs(source: String): List<ConfigInfo> {
             connection.setRequestProperty("Accept", "text/plain, */*;q=0.8")
             connection.setRequestProperty("User-Agent", "Wisp Android")
             if (connection.responseCode !in 200..299) error("Сервер подписки вернул HTTP ${connection.responseCode}")
-            parseSubscriptionContent(connection.inputStream.bufferedReader().use { it.readText() })
+            parseSubscriptionReport(connection.inputStream.bufferedReader().use { it.readText() })
         }
     }
-    return if (value.contains("\n") || !value.contains("://")) parseSubscriptionContent(value)
-    else listOf(parseConfig(value))
+    return if (value.contains("\n") || !value.contains("://")) parseSubscriptionReport(source)
+    else SubscriptionImport(listOf(parseConfig(value)), SkippedProfiles(0u, emptyList(), 0u, emptyList(), 0u, emptyList()))
 }
 
 private fun updateSmartConfig(nodes: List<ConfigInfo>, selected: String?, mode: String, result: (String) -> Unit) {

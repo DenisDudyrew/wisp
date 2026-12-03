@@ -18,6 +18,8 @@ final class ConfigStore {
         var port: UInt16
         var rawUri: String
         var subscriptionId: String? = nil
+
+        var outboundTag: String { id.components(separatedBy: "-").last ?? id }
     }
 
     struct StoredSubscription: Codable, Identifiable, Equatable {
@@ -36,6 +38,7 @@ final class ConfigStore {
         var expiresAt: Date? = nil
         var announce: String? = nil
         var supportURL: String? = nil
+        var importWarning: String? = nil
 
         /// Израсходованный трафик по отчёту провайдера (upload + download).
         var usedBytes: UInt64? {
@@ -68,6 +71,7 @@ final class ConfigStore {
             at: directory.appendingPathComponent("subscription-tombstones.json")
         )
         hardenStoragePermissions()
+        repairStoredPorts()
     }
 
     // MARK: - Persistence
@@ -135,6 +139,18 @@ final class ConfigStore {
         loadFile([String: StoredSubscription].self, from: subscriptionsFile)
     }
 
+    /// Old versions could store an explicit port 80 as a protocol's default.
+    private func repairStoredPorts() {
+        var configs = loadConfigDict()
+        var changed = false
+        for (id, config) in configs where config.port != 80 && config.rawUri.contains(":80") {
+            guard let parsed = try? parseConfig(input: config.rawUri), parsed.port == 80 else { continue }
+            configs[id]?.port = parsed.port
+            changed = true
+        }
+        if changed { saveFile(configs, to: configsFile) }
+    }
+
     // MARK: - Configs
 
     func loadAll() -> [StoredConfig] {
@@ -191,21 +207,26 @@ final class ConfigStore {
 
     // MARK: - Import
 
-    func importUri(_ raw: String) throws -> [StoredConfig] {
+    func importUri(_ raw: String) throws -> (configs: [StoredConfig], warning: String?) {
         guard raw.utf8.count <= Self.maxSubscriptionBytes else {
             throw SubscriptionError.payloadTooLarge
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsed: [ConfigInfo]
+        let warning: String?
         do {
             if trimmed.contains("://"), !trimmed.contains("\n"), !trimmed.contains(" ") {
                 parsed = [try parseConfig(input: trimmed)]
+                warning = nil
             } else {
-                parsed = try parseSubscriptionContent(content: trimmed)
+                let report = try parseSubscriptionReport(content: raw)
+                parsed = report.configs
+                warning = report.skipped.importWarning
             }
         } catch {
             throw userFacingCoreError(error)
         }
+        guard !parsed.isEmpty else { throw SubscriptionError.noUsableProfiles(warning) }
         let configs = parsed.map { info in
             StoredConfig(
                 id: info.id,
@@ -226,7 +247,7 @@ final class ConfigStore {
         guard saveFile(dict, to: configsFile) else {
             throw SubscriptionError.storage
         }
-        return configs
+        return (configs, warning)
     }
 
     // MARK: - Subscriptions
@@ -272,13 +293,15 @@ final class ConfigStore {
             throw SubscriptionError.invalidEncoding
         }
 
-        let parsed: [ConfigInfo]
+        let report: SubscriptionImport
         do {
-            parsed = try parseSubscriptionContent(content: content)
+            report = try parseSubscriptionReport(content: content)
         } catch {
             throw userFacingCoreError(error)
         }
-        guard !parsed.isEmpty else { throw SubscriptionError.empty }
+        let parsed = report.configs
+        let warning = report.skipped.importWarning
+        guard !parsed.isEmpty else { throw SubscriptionError.noUsableProfiles(warning) }
         guard parsed.count <= Self.maxSubscriptionConfigs else { throw SubscriptionError.tooManyConfigs }
 
         let id = subscriptionID(for: value)
@@ -323,7 +346,8 @@ final class ConfigStore {
                 totalBytes: provider?.totalBytes,
                 expiresAt: provider?.expiresAt,
                 announce: provider?.announce,
-                supportURL: provider?.supportURL
+                supportURL: provider?.supportURL,
+                importWarning: warning
             )
             var subDict = loadSubscriptionDict()
             subDict[id] = subscription
@@ -379,6 +403,10 @@ final class ConfigStore {
             return SubscriptionError.payloadTooLarge
         case .TooManyProfiles:
             return SubscriptionError.tooManyConfigs
+        case .UnsupportedTransport:
+            return SubscriptionError.unsupportedTransport
+        case .EmptySubscription:
+            return SubscriptionError.noUsableProfiles(nil)
         default:
             return error
         }
@@ -388,7 +416,8 @@ final class ConfigStore {
         case invalidURL
         case badResponse
         case invalidEncoding
-        case empty
+        case noUsableProfiles(String?)
+        case unsupportedTransport
         case storage
         case tooLarge
         case tooManyConfigs
@@ -402,7 +431,8 @@ final class ConfigStore {
             case .invalidURL: "Нужна HTTPS-ссылка на подписку"
             case .badResponse: "Сервер подписки вернул ошибку"
             case .invalidEncoding: "Ответ подписки не в UTF-8"
-            case .empty: "В подписке не нашлось поддерживаемых конфигов"
+            case .noUsableProfiles(let warning): warning ?? "В подписке не нашлось поддерживаемых точек"
+            case .unsupportedTransport: "Wisp не поддерживает транспорт этой точки"
             case .storage: "Не удалось сохранить подписку на диск"
             case .tooLarge: "Ответ подписки больше 4 МБ"
             case .tooManyConfigs: "В подписке больше 512 конфигураций"
@@ -412,5 +442,21 @@ final class ConfigStore {
             case .redirectRejected: "Редирект подписки должен оставаться на том же HTTPS-хосте"
             }
         }
+    }
+}
+
+private extension SkippedProfiles {
+    var importWarning: String? {
+        var reasons: [String] = []
+        func add(_ reason: String, count: UInt32, lines: [UInt32]) {
+            guard count > 0 else { return }
+            let examples = lines.map(String.init).joined(separator: ", ")
+            let suffix = Int(count) > lines.count ? ", …" : ""
+            reasons.append("\(reason) — \(count) (строки \(examples)\(suffix))")
+        }
+        add("неподдерживаемый транспорт", count: unsupportedTransport, lines: unsupportedTransportLines)
+        add("неподдерживаемый формат ссылки", count: unsupportedScheme, lines: unsupportedSchemeLines)
+        add("некорректная конфигурация", count: invalid, lines: invalidLines)
+        return reasons.isEmpty ? nil : "Пропущенные точки: " + reasons.joined(separator: ", ")
     }
 }

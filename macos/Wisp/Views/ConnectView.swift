@@ -42,8 +42,8 @@ struct ConnectView: View {
 
     private var connectButton: some View {
         let on = vpnState == .on
-        let connecting = vpnState == .connecting
-        let busy = connecting || vpnState == .disconnecting
+        let connecting = vpnState == .connecting || vpnState == .verifying
+        let busy = vpnState == .connecting || vpnState == .disconnecting
         return Button {
             Task { await state.vpn.toggle() }
         } label: {
@@ -103,6 +103,7 @@ struct ConnectView: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
+        .accessibilityLabel(vpnState.canDisconnect ? "Отключить VPN" : "Подключить VPN")
     }
 
     private struct ScanRing: View {
@@ -196,7 +197,7 @@ struct ConnectView: View {
                 .transition(.opacity)
                 .animation(.easeInOut(duration: 0.25), value: stepIdx)
         case .on:
-            if let cfg = state.selectedConfig {
+            if let cfg = state.activeConfig {
                 let delay = state.stats.activeDelayMs ?? state.pings[cfg.id]
                 let ping = delay.map { " · \($0) мс" } ?? ""
                 Text("\(cfg.name)\(ping) · ты в сети ✨")
@@ -207,6 +208,10 @@ struct ConnectView: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(Lime.acid)
             }
+        case .verifying:
+            Text("Проверяю трафик через VPN…")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(Lime.acid)
         case .disconnecting:
             Text("Отключаю…")
                 .font(.system(size: 13.5, weight: .semibold))
@@ -215,7 +220,7 @@ struct ConnectView: View {
             Text("Тапни — и ты в сети")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(Lime.textFaint)
-        case .error(let message):
+        case .degraded(let message), .error(let message):
             Text(message)
                 .font(.callout)
                 .foregroundStyle(Color(hex: 0xF0B2A9))

@@ -4,7 +4,7 @@ use crate::model::*;
 
 /// tuic://uuid:password@host:port?sni=&congestion_control=&alpn=#name
 pub fn parse(uri: &str) -> Result<Config, WispError> {
-    let url = parse_url(uri, "tuic")?;
+    let (url, explicit_port) = parse_url(uri, "tuic")?;
     let q = query_map(&url);
 
     let uuid = pct_decode(url.username());
@@ -31,7 +31,7 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, Some(443))?,
+        port: url_port(explicit_port, Some(443))?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::Tuic(TuicConfig {
             uuid,

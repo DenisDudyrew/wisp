@@ -308,14 +308,14 @@ pub fn smart_config_json(
         .map(|d| d.trim().trim_start_matches('.'))
         .filter(|d| !d.is_empty())
         .collect();
-    if !direct_domains.is_empty() {
-        rules.push(
-            json!({ "domain_suffix": direct_domains, "action": "route", "outbound": "direct" }),
-        );
-    }
     if !proxy_domains.is_empty() {
         rules.push(
             json!({ "domain_suffix": proxy_domains, "action": "route", "outbound": final_tag }),
+        );
+    }
+    if !direct_domains.is_empty() {
+        rules.push(
+            json!({ "domain_suffix": direct_domains, "action": "route", "outbound": "direct" }),
         );
     }
 

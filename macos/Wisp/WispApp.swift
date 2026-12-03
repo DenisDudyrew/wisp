@@ -48,7 +48,7 @@ struct MenuBarView: View {
                 Spacer()
                 statusText
             }
-            if let cfg = state.selectedConfig {
+            if let cfg = state.activeConfig ?? state.selectedConfig {
                 Text(cfg.name)
                     .font(.subheadline)
                     .foregroundStyle(Lime.textMuted)
@@ -62,6 +62,7 @@ struct MenuBarView: View {
             .buttonStyle(.borderedProminent)
             .tint(Lime.acid)
             .controlSize(.large)
+            .disabled(state.vpn.state == .connecting || state.vpn.state == .disconnecting)
             Button("Открыть Wisp") {
                 NSApp.activate(ignoringOtherApps: true)
                 openWindow(id: "main")
@@ -83,6 +84,8 @@ struct MenuBarView: View {
         let (text, color): (String, Color) = switch state.vpn.state {
         case .on: ("Подключено", Lime.acid)
         case .connecting: ("Думаю…", Lime.amb)
+        case .verifying: ("Проверяю трафик…", Lime.amb)
+        case .degraded: ("Сбой VPN", Lime.amb)
         case .disconnecting: ("Отключаю…", Lime.amb)
         case .off: ("Не в сети", Lime.textMuted)
         case .error: ("Ошибка", Color(hex: 0xF0B2A9))
@@ -91,9 +94,6 @@ struct MenuBarView: View {
     }
 
     private var buttonTitle: String {
-        switch state.vpn.state {
-        case .on, .connecting: "Отключить"
-        default: "Подключить"
-        }
+        state.vpn.state.canDisconnect ? "Отключить" : "Подключить"
     }
 }

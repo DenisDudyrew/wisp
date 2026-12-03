@@ -26,17 +26,20 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    let command = std::env::args().nth(1).ok_or("Expected parse or smart-config")?;
+    let command = std::env::args().nth(1).ok_or("Expected parse, parse-report, or smart-config")?;
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
 
     match command.as_str() {
-        "parse" => {
+        "parse" | "parse-report" => {
             let trimmed = input.trim();
-            let parsed = if trimmed.contains("://") && !trimmed.contains('\n') {
-                vec![wisp_core::parse_config(trimmed).map_err(|e| e.to_string())?]
+            let (parsed, skipped) = if trimmed.contains("://") && !trimmed.contains('\n') {
+                (vec![wisp_core::parse_config(trimmed).map_err(|e| e.to_string())?], Default::default())
+            } else if command == "parse-report" {
+                let report = wisp_core::parse_subscription_report(&input).map_err(|e| e.to_string())?;
+                (report.configs, report.skipped)
             } else {
-                wisp_core::parse_subscription_content(trimmed).map_err(|e| e.to_string())?
+                (wisp_core::parse_subscription_content(trimmed).map_err(|e| e.to_string())?, Default::default())
             };
             let nodes: Vec<Node> = parsed.into_iter().map(|p| Node {
                 id: p.id,
@@ -46,7 +49,12 @@ fn run() -> Result<(), String> {
                 port: p.port,
                 raw_uri: p.raw_uri,
             }).collect();
-            println!("{}", serde_json::to_string(&nodes).map_err(|e| e.to_string())?);
+            let result = if command == "parse-report" {
+                serde_json::json!({ "nodes": nodes, "skipped": skipped })
+            } else {
+                serde_json::to_value(nodes).map_err(|e| e.to_string())?
+            };
+            println!("{result}");
         }
         "smart-config" => {
             let request: SmartRequest = serde_json::from_str(&input).map_err(|e| e.to_string())?;
@@ -60,7 +68,7 @@ fn run() -> Result<(), String> {
             ).map_err(|e| e.to_string())?;
             println!("{config}");
         }
-        _ => return Err("Expected parse or smart-config".into()),
+        _ => return Err("Expected parse, parse-report, or smart-config".into()),
     }
     Ok(())
 }

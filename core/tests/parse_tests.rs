@@ -1,5 +1,6 @@
 use wisp_core::{
-    parse_config, parse_subscription_content, singbox_full_config, singbox_smart_config,
+    parse_config, parse_subscription_content, parse_subscription_report, singbox_full_config,
+    singbox_smart_config, WispError,
 };
 
 #[test]
@@ -399,9 +400,10 @@ fn smart_config_generates_urltest_and_preserves_manual_selection() {
         2
     );
     assert_eq!(auto["outbounds"][2]["interrupt_exist_connections"], true);
-    assert_eq!(auto["route"]["rules"][2]["domain_suffix"][0], "example.org");
-    assert_eq!(auto["route"]["rules"][2]["outbound"], "direct");
-    assert_eq!(auto["route"]["rules"][3]["outbound"], "wisp-auto");
+    assert_eq!(auto["route"]["rules"][2]["domain_suffix"][0], "example.net");
+    assert_eq!(auto["route"]["rules"][2]["outbound"], "wisp-auto");
+    assert_eq!(auto["route"]["rules"][3]["domain_suffix"][0], "example.org");
+    assert_eq!(auto["route"]["rules"][3]["outbound"], "direct");
 
     let manual: serde_json::Value = serde_json::from_str(
         &singbox_smart_config(
@@ -471,6 +473,109 @@ fn smart_config_rejects_malformed_route_domains() {
         "utun".into(),
     );
     assert!(result.is_err());
+}
+
+#[test]
+fn explicit_port_80_is_distinct_from_an_omitted_port() {
+    let node = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@[2001:db8::1]";
+    let parsed = parse_config(&format!("{node}:80?type=raw#IPv6")).unwrap();
+    assert_eq!(parsed.server, "2001:db8::1");
+    assert_eq!(parsed.port, 80);
+    assert!(parse_config(node).is_err());
+    assert_eq!(parse_config("socks5://example.com:080").unwrap().port, 80);
+    assert_eq!(parse_config("socks5://example.com").unwrap().port, 1080);
+    assert_eq!(
+        parse_config("https://user:pass@example.com:80")
+            .unwrap()
+            .port,
+        80
+    );
+    assert_eq!(
+        parse_config("https://user:pass@example.com:443")
+            .unwrap()
+            .port,
+        443
+    );
+}
+
+#[test]
+fn unsupported_transports_are_rejected_and_reported_in_subscriptions() {
+    let valid = "socks5://example.com:1080";
+    let vless =
+        "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@example.com:443?security=tls&type=xhttp";
+    let trojan = "trojan://test@example.com:443?type=kcp";
+    let vmess = format!(
+        "vmess://{}",
+        base64_encode(
+            r#"{"add":"example.com","port":443,"id":"8d023659-7a17-4b37-a1e6-272c1867906a","net":"quic"}"#
+        )
+    );
+    for uri in [vless, trojan, vmess.as_str()] {
+        assert!(matches!(
+            parse_config(uri),
+            Err(WispError::UnsupportedTransport)
+        ));
+    }
+
+    let list = format!("{valid}\n{vless}\n{trojan}\n{vmess}\nunknown://sample\nsocks5://");
+    let report = parse_subscription_report(&base64_encode(&list)).unwrap();
+    assert_eq!(report.configs.len(), 1);
+    assert_eq!(report.configs[0].raw_uri, valid);
+    assert_eq!(report.skipped.unsupported_transport, 3);
+    assert_eq!(report.skipped.unsupported_transport_lines, [2, 3, 4]);
+
+    assert_eq!(report.skipped.unsupported_scheme, 1);
+    assert_eq!(report.skipped.unsupported_scheme_lines, [5]);
+    assert_eq!(report.skipped.invalid, 1);
+    assert_eq!(report.skipped.invalid_lines, [6]);
+
+    let report = parse_subscription_report(&format!("\n{valid}\n\n{vless}")).unwrap();
+    assert_eq!(report.skipped.unsupported_transport_lines, [4]);
+
+    let report = parse_subscription_report(vless).unwrap();
+    assert!(report.configs.is_empty());
+    assert_eq!(report.skipped.unsupported_transport, 1);
+
+    let repeated = format!("{vless}\n").repeat(5);
+    let report = parse_subscription_report(&format!("{valid}\n{repeated}")).unwrap();
+    assert_eq!(report.skipped.unsupported_transport, 5);
+    assert_eq!(report.skipped.unsupported_transport_lines, [2, 3, 4]);
+}
+
+#[test]
+fn previously_saved_unsupported_profile_does_not_break_other_nodes() {
+    let working = "socks5://example.com:1080";
+    let obsolete = "trojan://test@example.com:443?type=xhttp";
+    let build = |mode: &str, selected: &str| {
+        singbox_smart_config(
+            vec![obsolete.into(), working.into()],
+            selected.into(),
+            mode.into(),
+            vec!["example.com".into()],
+            vec![".PRIVATE.EXAMPLE.COM.".into()],
+            "utun9".into(),
+        )
+    };
+    for (mode, selected) in [("manual", working), ("auto", obsolete)] {
+        let config: serde_json::Value =
+            serde_json::from_str(&build(mode, selected).unwrap()).unwrap();
+        let tag = parse_config(working).unwrap().id;
+        assert_eq!(config["route"]["final"], tag);
+        assert_eq!(
+            config["route"]["rules"][2]["domain_suffix"][0],
+            "private.example.com"
+        );
+        assert_eq!(config["route"]["rules"][2]["outbound"], tag);
+        assert_eq!(
+            config["route"]["rules"][3]["domain_suffix"][0],
+            "example.com"
+        );
+        assert_eq!(config["route"]["rules"][3]["outbound"], "direct");
+    }
+    assert!(matches!(
+        build("manual", obsolete),
+        Err(WispError::UnsupportedTransport)
+    ));
 }
 
 fn base64_encode(input: &str) -> String {

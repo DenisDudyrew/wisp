@@ -103,7 +103,7 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
             transport.path = share.path.clone().filter(|s| !s.is_empty());
             transport.host = share.host.clone().filter(|s| !s.is_empty());
         }
-        _ => {
+        "" | "tcp" | "raw" => {
             transport.network = Network::Tcp;
             if share.ty.as_deref() == Some("http") {
                 transport.header_type_http = true;
@@ -111,6 +111,7 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
                 transport.host = share.host.clone().filter(|s| !s.is_empty());
             }
         }
+        _ => return Err(WispError::UnsupportedTransport),
     }
 
     Ok(Config {

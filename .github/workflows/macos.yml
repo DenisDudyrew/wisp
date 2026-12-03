@@ -109,6 +109,20 @@ jobs:
       - name: Build wisp-core (Rust → staticlib + Swift bindings)
         run: scripts/build-core.sh
 
+      - name: Test sing-box process lifecycle
+        run: |
+          swiftc -I macos/Frameworks -L macos/Frameworks -lwisp_core -lresolv \
+            macos/Generated/wisp_core.swift macos/Shared/HelperProtocol.swift \
+            macos/Helper/SingBoxRunner.swift macos/Tests/SingBoxRunnerLifecycleTests.swift \
+            -o "$RUNNER_TEMP/SingBoxRunnerLifecycleTests"
+          "$RUNNER_TEMP/SingBoxRunnerLifecycleTests"
+
+      - name: Test VPN connection states
+        run: |
+          swiftc macos/Wisp/Core/VPNManager.swift macos/Tests/VPNManagerStateTests.swift \
+            -o "$RUNNER_TEMP/VPNManagerStateTests"
+          "$RUNNER_TEMP/VPNManagerStateTests"
+
       - name: Generate Rust dependency notices
         run: |
           cargo install cargo-about --version 0.9.3 --locked --features cli

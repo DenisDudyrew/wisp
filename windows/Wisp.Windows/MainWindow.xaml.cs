@@ -26,6 +26,42 @@ public sealed class Node
 
 public partial class MainWindow : Window
 {
+    private sealed class ImportReport
+    {
+        public List<Node> Nodes { get; set; } = [];
+        public SkippedProfiles Skipped { get; set; } = new();
+    }
+
+    private sealed class SkippedProfiles
+    {
+        [JsonPropertyName("unsupported_transport")]
+        public int UnsupportedTransport { get; set; }
+        [JsonPropertyName("unsupported_transport_lines")]
+        public int[] UnsupportedTransportLines { get; set; } = [];
+        [JsonPropertyName("unsupported_scheme")]
+        public int UnsupportedScheme { get; set; }
+        [JsonPropertyName("unsupported_scheme_lines")]
+        public int[] UnsupportedSchemeLines { get; set; } = [];
+        public int Invalid { get; set; }
+        [JsonPropertyName("invalid_lines")]
+        public int[] InvalidLines { get; set; } = [];
+
+        public string? Warning()
+        {
+            var reasons = new List<string>();
+            void Add(string reason, int count, int[] lines)
+            {
+                if (count == 0) return;
+                var suffix = count > lines.Length ? ", …" : "";
+                reasons.Add($"{reason} — {count} (строки {string.Join(", ", lines)}{suffix})");
+            }
+            Add("неподдерживаемый транспорт", UnsupportedTransport, UnsupportedTransportLines);
+            Add("неподдерживаемый формат ссылки", UnsupportedScheme, UnsupportedSchemeLines);
+            Add("некорректная конфигурация", Invalid, InvalidLines);
+            return reasons.Count == 0 ? null : "Пропущенные точки: " + string.Join(", ", reasons);
+        }
+    }
+
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
     private readonly ObservableCollection<Node> _nodes = [];
@@ -49,7 +85,7 @@ public partial class MainWindow : Window
         SetBusy(true, "Получаю и разбираю конфиг…");
         try
         {
-            string content = input;
+            string content = ImportBox.Text;
             if (Uri.TryCreate(input, UriKind.Absolute, out var url) && url.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
             {
                 using var response = await Http.GetAsync(url);
@@ -61,19 +97,22 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException("Вставь ссылку прокси, список URI или HTTPS-ссылку подписки.");
             }
 
-            var json = await RunCoreAsync("parse", content);
-            var parsed = JsonSerializer.Deserialize<List<Node>>(json, JsonOptions) ?? [];
-            if (parsed.Count == 0) throw new InvalidOperationException("В конфигурации не найдено поддерживаемых точек.");
+            var json = await RunCoreAsync("parse-report", content);
+            var report = JsonSerializer.Deserialize<ImportReport>(json, JsonOptions) ?? new();
+            var warning = report.Skipped.Warning();
+            if (report.Nodes.Count == 0)
+                throw new InvalidOperationException(warning ?? "В конфигурации не найдено поддерживаемых точек.");
             var known = _nodes.Select(n => n.RawUri).ToHashSet(StringComparer.Ordinal);
             var added = 0;
-            foreach (var node in parsed)
+            foreach (var node in report.Nodes)
             {
                 if (known.Add(node.RawUri)) { _nodes.Add(node); added++; }
             }
             SaveProfiles();
             if (NodesList.SelectedItem is null && _nodes.Count > 0) NodesList.SelectedIndex = 0;
             ImportBox.Clear();
-            SetMessage(added > 0 ? $"Импортировано точек: {added}" : "Эти точки уже есть в списке.", false);
+            var message = added > 0 ? $"Импортировано точек: {added}" : "Эти точки уже есть в списке.";
+            SetMessage(warning is null ? message : $"{message}\n{warning}", false);
         }
         catch (Exception ex) { SetMessage(ex.Message, true); }
         finally { SetBusy(false); }

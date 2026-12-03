@@ -6,7 +6,7 @@ use crate::model::*;
 /// (hy2:// accepted as an alias)
 pub fn parse(uri: &str) -> Result<Config, WispError> {
     let normalised = uri.replacen("hy2://", "hysteria2://", 1);
-    let url = parse_url(&normalised, "hysteria2")?;
+    let (url, explicit_port) = parse_url(&normalised, "hysteria2")?;
     let q = query_map(&url);
 
     // some clients stuff "password:extra" or just the password in userinfo
@@ -25,7 +25,7 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, Some(443))?,
+        port: url_port(explicit_port, Some(443))?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::Hysteria2(Hysteria2Config {
             password,

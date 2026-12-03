@@ -4,6 +4,8 @@ use thiserror::Error;
 pub enum WispError {
     #[error("unsupported or missing scheme: {0}")]
     UnsupportedScheme(String),
+    #[error("unsupported proxy transport")]
+    UnsupportedTransport,
     #[error("invalid config URI: {0}")]
     InvalidUri(String),
     #[error("bad base64 payload: {0}")]

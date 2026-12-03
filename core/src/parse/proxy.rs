@@ -37,7 +37,7 @@ pub fn parse_socks(uri: &str) -> Result<Config, WispError> {
         _ => "5",
     };
     let normalised = uri.replacen(&format!("{scheme}://"), "socks://", 1);
-    let url = parse_url(&normalised, "socks")?;
+    let (url, explicit_port) = parse_url(&normalised, "socks")?;
     let mut username = pct_decode(url.username());
     let mut password = url.password().map(pct_decode);
 
@@ -54,7 +54,7 @@ pub fn parse_socks(uri: &str) -> Result<Config, WispError> {
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, Some(1080))?,
+        port: url_port(explicit_port, Some(1080))?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::Socks(SocksConfig {
             version: version.to_string(),
@@ -72,7 +72,7 @@ pub fn parse_http(uri: &str) -> Result<Config, WispError> {
         .map(|s| s.eq_ignore_ascii_case("https"))
         .unwrap_or(false);
     let scheme = if secure { "https" } else { "http" };
-    let url = parse_url(uri, scheme)?;
+    let (url, explicit_port) = parse_url(uri, scheme)?;
     let q = query_map(&url);
     let username = pct_decode(url.username());
     let password = url.password().map(pct_decode).filter(|s| !s.is_empty());
@@ -80,7 +80,7 @@ pub fn parse_http(uri: &str) -> Result<Config, WispError> {
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, Some(if secure { 443 } else { 80 }))?,
+        port: url_port(explicit_port, Some(if secure { 443 } else { 80 }))?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::Http(HttpConfig {
             username: (!username.is_empty()).then_some(username),
@@ -92,7 +92,7 @@ pub fn parse_http(uri: &str) -> Result<Config, WispError> {
 
 /// anytls://password@host:port?sni=&insecure=#name
 pub fn parse_anytls(uri: &str) -> Result<Config, WispError> {
-    let url = parse_url(uri, "anytls")?;
+    let (url, explicit_port) = parse_url(uri, "anytls")?;
     let q = query_map(&url);
     let password = pct_decode(url.username());
     if password.is_empty() {
@@ -101,7 +101,7 @@ pub fn parse_anytls(uri: &str) -> Result<Config, WispError> {
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, Some(443))?,
+        port: url_port(explicit_port, Some(443))?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::AnyTls(AnyTlsConfig {
             password,
@@ -115,7 +115,7 @@ pub fn parse_naive(uri: &str) -> Result<Config, WispError> {
     let scheme = uri.split("://").next().unwrap_or("").to_ascii_lowercase();
     let quic = scheme == "naive+quic";
     let normalised = uri.replacen(&format!("{scheme}://"), "https://", 1);
-    let url = parse_url(&normalised, "https")?;
+    let (url, explicit_port) = parse_url(&normalised, "https")?;
     let q = query_map(&url);
     let username = pct_decode(url.username());
     let password = url.password().map(pct_decode).unwrap_or_default();
@@ -127,7 +127,7 @@ pub fn parse_naive(uri: &str) -> Result<Config, WispError> {
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, Some(443))?,
+        port: url_port(explicit_port, Some(443))?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::Naive(NaiveConfig {
             username,
