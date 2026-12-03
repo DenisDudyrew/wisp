@@ -8,6 +8,9 @@ final class ClashMonitor: ObservableObject {
     @Published private(set) var downMbps: Double?
     @Published private(set) var upMbps: Double?
     @Published private(set) var activeDelayMs: Int?
+    /// Тег фактически активного outbound (поле `now` группы wisp-auto).
+    /// Может отличаться от выбранного в UI: группу переключает сам sing-box.
+    @Published private(set) var activeTag: String?
 
     private let base = "127.0.0.1:19090"
     private var webSocketTask: URLSessionWebSocketTask?
@@ -38,7 +41,33 @@ final class ClashMonitor: ObservableObject {
         downMbps = nil
         upMbps = nil
         activeDelayMs = nil
+        activeTag = nil
         secret = nil
+    }
+
+    // MARK: - Принудительная перепроверка группы
+
+    /// Просит sing-box немедленно повторить urltest всей группы wisp-auto
+    /// (GET /group/wisp-auto/delay вызывает форсированный urlTest с пересчётом
+    /// выбора активной точки). Используется watchdog'ом, когда активная точка
+    /// молча перестала проксировать трафик: не ждём фонового интервала группы.
+    /// Возвращает true, если группа ответила успешно (это не гарантирует,
+    /// что нашлась рабочая точка — результат проверяется повторной пробой).
+    func forceGroupRecheck() async -> Bool {
+        guard running,
+              let url = URL(string: "http://\(base)/group/wisp-auto/delay?timeout=15000") else { return false }
+        var request = URLRequest(url: url)
+        // Таймаут запроса чуть больше таймаута самой пробы группы.
+        request.timeoutInterval = 20
+        if let secret { request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization") }
+        do {
+            let (_, response) = try await session.data(for: request)
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            await pollDelay()
+            return ok
+        } catch {
+            return false
+        }
     }
 
     // MARK: - WebSocket /traffic
@@ -113,6 +142,7 @@ final class ClashMonitor: ObservableObject {
                   let proxies = root["proxies"] as? [String: [String: Any]] else { return }
             let tag = (proxies["wisp-auto"]?["now"] as? String)
                 ?? SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId)
+            activeTag = tag
             guard let tag, let proxy = proxies[tag],
                   let history = proxy["history"] as? [[String: Any]],
                   let delay = history.last?["delay"] as? Int else { return }

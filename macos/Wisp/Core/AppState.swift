@@ -39,6 +39,11 @@ final class AppState: ObservableObject {
     @Published var proxyDomainsText = "" {
         didSet { SharedConfig.sharedDefaults.set(proxyDomainsText, forKey: SharedConfig.DefaultsKey.proxyDomains) }
     }
+    /// Тост о фактической смене активной точки. Включён по умолчанию,
+    /// отключается в настройках рядом с режимами выбора.
+    @Published var failoverNotifications: Bool {
+        didSet { SharedConfig.sharedDefaults.set(failoverNotifications, forKey: SharedConfig.DefaultsKey.failoverNotifications) }
+    }
 
     let vpn = VPNManager.shared
     let stats = ClashMonitor()
@@ -46,6 +51,8 @@ final class AppState: ObservableObject {
 
     init() {
         smartMode = SmartMode(rawValue: SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "") ?? .auto
+        failoverNotifications = SharedConfig.sharedDefaults.object(forKey: SharedConfig.DefaultsKey.failoverNotifications) == nil
+            ? true : SharedConfig.sharedDefaults.bool(forKey: SharedConfig.DefaultsKey.failoverNotifications)
         directDomainsText = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.directDomains) ?? ""
         proxyDomainsText = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? ""
         reload()
@@ -69,9 +76,29 @@ final class AppState: ObservableObject {
                 if state == .on {
                     self?.stats.start(secret: self?.vpn.clashAPIToken)
                     self?.verifyActiveConnection()
+                    self?.startWatchdog()
                 } else {
                     self?.stats.stop()
+                    self?.watchdogTask?.cancel()
+                    self?.watchdogTask = nil
+                    self?.lastActiveTag = nil
+                    self?.outageNotified = false
                 }
+            }
+            .store(in: &cancellables)
+        // Уведомляем только о фактической смене активной точки (поле `now`
+        // группы): и когда sing-box переключился сам после ошибки дозвона,
+        // и когда группу перепроверил наш watchdog. Первое значение после
+        // подключения — базовая точка, о нём не сообщаем.
+        stats.$activeTag
+            .sink { [weak self] tag in
+                guard let self else { return }
+                guard self.vpn.state == .on, self.smartMode != .manual, let tag else { return }
+                defer { self.lastActiveTag = tag }
+                guard let previous = self.lastActiveTag, previous != tag else { return }
+                guard self.failoverNotifications else { return }
+                let name = self.configs.first { $0.id == tag }?.name ?? "другую точку"
+                self.showToast("Переключились на \(name)")
             }
             .store(in: &cancellables)
         Task { await refreshSubscriptions() }
@@ -215,6 +242,62 @@ final class AppState: ObservableObject {
             if attempt == 0 { try? await Task.sleep(for: .seconds(2)) }
         }
         return false
+    }
+
+    // MARK: - Watchdog: мгновенное переключение при молчаливой смерти точки
+
+    /// Явный обрыв соединения sing-box обрабатывает сам: при ошибке дозвона
+    /// активная точка сразу исключается и группа переключается без ожидания
+    /// интервала. Но если точка принимает TCP и молча не проксирует трафик
+    /// («чёрная дыра»), ошибки дозвона нет — без watchdog переключение ждало
+    /// бы следующей фоновой пробы группы (30–60 с). Здесь мы сами проверяем
+    /// туннель и при сбое форсируем внеочередной urltest всей группы.
+    private var watchdogTask: Task<Void, Never>?
+    private var watchdogBusy = false
+    /// Чтобы тост «рабочая точка не найдена» не повторялся каждый цикл,
+    /// показываем его один раз на непрерывную серию сбоев.
+    private var outageNotified = false
+    private var lastActiveTag: String?
+
+    private func startWatchdog() {
+        watchdogTask?.cancel()
+        watchdogTask = Task { [weak self] in
+            // Первые секунды туннель проверяет verifyActiveConnection.
+            try? await Task.sleep(for: .seconds(20))
+            while !Task.isCancelled {
+                guard let self, self.vpn.state == .on else { return }
+                // В ручном режиме и с единственной точкой группы нет —
+                // переключать нечего, поведение не меняем.
+                if self.smartMode != .manual, self.configs.count > 1 {
+                    await self.watchdogTick()
+                }
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+    }
+
+    private func watchdogTick() async {
+        guard !watchdogBusy else { return }
+        if await probeTunnel() {
+            outageNotified = false
+            return
+        }
+        watchdogBusy = true
+        defer { watchdogBusy = false }
+        // Сбой записываем фактически активной точке, а не выбранной в UI.
+        if let failed = stats.activeTag {
+            QualityHistoryStore.shared.record([(id: failed, latencyMs: nil)])
+        }
+        _ = await stats.forceGroupRecheck()
+        guard !Task.isCancelled, vpn.state == .on else { return }
+        if await probeTunnel() {
+            outageNotified = false
+            return
+        }
+        if !outageNotified {
+            outageNotified = true
+            showToast("Туннель не пропускает трафик — рабочая точка не найдена")
+        }
     }
 
     func importFromClipboard() {
