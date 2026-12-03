@@ -78,6 +78,16 @@ struct PointsView: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(Lime.textFaint)
                 .padding(.horizontal, 4)
+            if state.smartMode != .manual {
+                Toggle("Уведомлять о смене активной точки", isOn: Binding(
+                    get: { state.failoverNotifications },
+                    set: { state.failoverNotifications = $0 }
+                ))
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Lime.textMuted)
+                .padding(.horizontal, 4)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

@@ -11,6 +11,7 @@ enum SharedConfig {
         static let directDomains = "directDomains"
         static let proxyDomains = "proxyDomains"
         static let connectOnDemand = "connectOnDemand"
+        static let failoverNotifications = "failoverNotifications"
     }
 
     static var sharedDefaults: UserDefaults {
