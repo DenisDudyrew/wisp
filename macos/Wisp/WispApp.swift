@@ -31,8 +31,8 @@ struct MenuBarIcon: View {
     var body: some View {
         let filled = state == .on
         Image(systemName: filled ? "circle.fill" : "circle")
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(state == .off ? .secondary : .primary)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(filled ? Lime.acid : .white)
             .accessibilityLabel(filled ? "Wisp: подключено" : "Wisp")
     }
 }
