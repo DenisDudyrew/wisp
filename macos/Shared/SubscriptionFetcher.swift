@@ -157,16 +157,9 @@ enum SubscriptionFetcher {
         var info = ProviderInfo()
 
         if let title {
-            var value = title.trimmingCharacters(in: .whitespacesAndNewlines)
             // Happ/панели могут отдавать название как "base64:<...>".
-            if value.lowercased().hasPrefix("base64:") {
-                let encoded = String(value.dropFirst("base64:".count))
-                if let data = Data(base64Encoded: encoded.trimmingCharacters(in: .whitespaces)),
-                   let decoded = String(data: data, encoding: .utf8) {
-                    value = decoded
-                }
-            }
-            value = String(value.prefix(200)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = String(decodePossiblyBase64(title).prefix(200))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             info.title = value.isEmpty ? nil : value
         }
 
@@ -176,7 +169,10 @@ enum SubscriptionFetcher {
         }
 
         if let announce {
-            let value = String(announce.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
+            // Объявления тоже встречаются в виде "base64:<...>" — декодируем,
+            // чтобы пользователь не видел полотно base64 в карточке.
+            let value = String(decodePossiblyBase64(announce).prefix(1000))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             info.announce = value.isEmpty ? nil : value
         }
 
@@ -209,6 +205,18 @@ enum SubscriptionFetcher {
         }
 
         return info == ProviderInfo() ? nil : info
+    }
+
+    /// Панели кодируют человекочитаемые поля как "base64:<...>". Если префикса
+    /// нет или содержимое не декодируется в UTF-8 — возвращаем исходный текст.
+    private static func decodePossiblyBase64(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.lowercased().hasPrefix("base64:") else { return value }
+        let encoded = String(value.dropFirst("base64:".count))
+            .trimmingCharacters(in: .whitespaces)
+        guard let data = Data(base64Encoded: encoded),
+              let decoded = String(data: data, encoding: .utf8) else { return value }
+        return decoded
     }
 
     private static func parseByteCount(_ raw: String) -> UInt64? {
