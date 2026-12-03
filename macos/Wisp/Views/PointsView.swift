@@ -1,9 +1,33 @@
 import AppKit
 import SwiftUI
 
+private enum PointSortOrder: String, CaseIterable {
+    case name, latency
+
+    var title: String {
+        switch self {
+        case .name: "По имени"
+        case .latency: "По задержке"
+        }
+    }
+
+    func sorted(_ configs: [ConfigStore.StoredConfig], pings: [String: Int]) -> [ConfigStore.StoredConfig] {
+        configs.sorted { left, right in
+            if self == .latency {
+                let leftPing = pings[left.id] ?? Int.max
+                let rightPing = pings[right.id] ?? Int.max
+                if leftPing != rightPing { return leftPing < rightPing }
+            }
+            let order = left.name.localizedStandardCompare(right.name)
+            return order == .orderedSame ? left.id < right.id : order == .orderedAscending
+        }
+    }
+}
+
 /// Правая колонка: точки (конфиги) с выбором, импортом, удалением.
 struct PointsView: View {
     @EnvironmentObject var state: AppState
+    @AppStorage(SharedConfig.DefaultsKey.pointSortOrder) private var sortOrder = PointSortOrder.name
     @State private var showImport = false
     @State private var showRoutes = false
     @State private var importText = ""
@@ -19,15 +43,17 @@ struct PointsView: View {
     }
 
     private var pointGroups: [PointGroup] {
+        let sorted = sortOrder.sorted(state.configs, pings: state.pings)
+        let bySubscription = Dictionary(grouping: sorted, by: \.subscriptionId)
         var groups = state.subscriptions.map { subscription in
             PointGroup(
                 id: subscription.id,
                 subscription: subscription,
-                configs: state.configs.filter { $0.subscriptionId == subscription.id }
+                configs: bySubscription[subscription.id] ?? []
             )
         }
         let knownIds = Set(state.subscriptions.map(\.id))
-        let manual = state.configs.filter {
+        let manual = sorted.filter {
             guard let subscriptionId = $0.subscriptionId else { return true }
             return !knownIds.contains(subscriptionId)
         }
@@ -89,6 +115,21 @@ struct PointsView: View {
             Text("Точки")
                 .font(.headline).tracking(-0.3)
             Spacer()
+            Menu {
+                Picker("Сортировка точек", selection: $sortOrder) {
+                    ForEach(PointSortOrder.allCases, id: \.self) { order in
+                        Text(order.title).tag(order)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label(sortOrder.title, systemImage: "arrow.up.arrow.down")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Lime.textMuted)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(state.configs.isEmpty)
             Menu {
                 Button("Из буфера обмена") { state.importFromClipboard() }
                 Button("Вставить вручную…") { showImport = true }
@@ -367,38 +408,58 @@ private struct PointRow: View {
     let onDelete: (() -> Void)?
     @State private var hover = false
 
+    private var host: String {
+        config.server.contains(":") && !config.server.hasPrefix("[")
+            ? "[\(config.server)]"
+            : config.server
+    }
+
+    private var details: String {
+        "\(config.protocolLabel) · \(host):\(config.port)"
+    }
+
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 10) {
                 ProtocolTile(label: config.protocolLabel, active: isSelected)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(config.name)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Lime.text)
-                        .lineLimit(1)
-                    Text("\(config.server):\(config.port)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Lime.textMuted)
-                        .lineLimit(1)
-                }
-                Spacer()
-                if hover, let onDelete {
-                    Button(action: onDelete) {
-                        Image(systemName: "trash")
-                            .font(.caption)
-                            .foregroundStyle(Lime.amb)
+                    HStack(spacing: 8) {
+                        Text(config.name)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(Lime.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
+                        Spacer(minLength: 0)
+                        if hover, let onDelete {
+                            Button(action: onDelete) {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                                    .foregroundStyle(Lime.amb)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Text(ping.map { "\($0) мс" } ?? "—")
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Lime.pingColor(ping))
+                            .fixedSize()
+                        PingBars(ping: ping)
+                        if isSelected {
+                            Circle()
+                                .fill(Lime.acid)
+                                .shadow(color: Lime.acid, radius: 5)
+                                .frame(width: 8, height: 8)
+                        }
                     }
-                    .buttonStyle(.plain)
-                }
-                Text(ping.map { "\($0) мс" } ?? "—")
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Lime.pingColor(ping))
-                PingBars(ping: ping)
-                if isSelected {
-                    Circle()
-                        .fill(Lime.acid)
-                        .shadow(color: Lime.acid, radius: 5)
-                        .frame(width: 8, height: 8)
+                    ViewThatFits(in: .horizontal) {
+                        Text(details).fixedSize()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(config.protocolLabel) · порт \(String(config.port))")
+                            Text(host).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(Lime.textMuted)
+                    .help(details)
                 }
             }
             .padding(.horizontal, 12)
@@ -432,9 +493,9 @@ private struct ProtocolTile: View {
         case let s where s.contains("wireguard"): return "WG"
         case let s where s.contains("anytls"): return "AT"
         case let s where s.contains("naive"): return "NA"
+        case let s where s.contains("shadowsocks"): return "SS"
         case let s where s.contains("socks"): return "SK"
         case let s where s.contains("http"): return "HT"
-        case let s where s.contains("ss"): return "SS"
         default: return String(label.prefix(2)).uppercased()
         }
     }
