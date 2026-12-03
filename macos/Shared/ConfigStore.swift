@@ -26,6 +26,23 @@ final class ConfigStore {
         var url: String
         var updatedAt: Date?
         var configIds: [String]
+        // Метаданные провайдера из заголовков подписки (опциональны:
+        // старые записи хранилища декодируются с nil в этих полях).
+        var providerTitle: String? = nil
+        var updateIntervalHours: Int? = nil
+        var uploadBytes: UInt64? = nil
+        var downloadBytes: UInt64? = nil
+        var totalBytes: UInt64? = nil
+        var expiresAt: Date? = nil
+        var announce: String? = nil
+        var supportURL: String? = nil
+
+        /// Израсходованный трафик по отчёту провайдера (upload + download).
+        var usedBytes: UInt64? {
+            guard let upload = uploadBytes, let download = downloadBytes else { return nil }
+            let (sum, overflow) = upload.addingReportingOverflow(download)
+            return overflow ? nil : sum
+        }
     }
 
     static let shared = ConfigStore()
@@ -248,9 +265,9 @@ final class ConfigStore {
               !isIPAddressLiteral(host)
         else { throw SubscriptionError.invalidURL }
 
-        let data: Data
+        let fetched: SubscriptionFetcher.Result
         do {
-            data = try await SubscriptionFetcher.fetch(url).data
+            fetched = try await SubscriptionFetcher.fetch(url)
         } catch SubscriptionFetcher.FetchError.tooLarge {
             throw SubscriptionError.tooLarge
         } catch SubscriptionFetcher.FetchError.invalidURL {
@@ -264,7 +281,7 @@ final class ConfigStore {
         } catch {
             throw SubscriptionError.badResponse
         }
-        guard let content = String(data: data, encoding: .utf8) else {
+        guard let content = String(data: fetched.data, encoding: .utf8) else {
             throw SubscriptionError.invalidEncoding
         }
 
@@ -310,12 +327,21 @@ final class ConfigStore {
                 throw SubscriptionError.storage
             }
 
+            let provider = fetched.provider
             let subscription = StoredSubscription(
                 id: id,
-                name: url.host ?? value,
+                name: provider?.title ?? url.host ?? value,
                 url: value,
                 updatedAt: Date(),
-                configIds: stored.map(\.id)
+                configIds: stored.map(\.id),
+                providerTitle: provider?.title,
+                updateIntervalHours: provider?.updateIntervalHours,
+                uploadBytes: provider?.uploadBytes,
+                downloadBytes: provider?.downloadBytes,
+                totalBytes: provider?.totalBytes,
+                expiresAt: provider?.expiresAt,
+                announce: provider?.announce,
+                supportURL: provider?.supportURL
             )
             var subDict = loadSubscriptionDict()
             subDict[id] = subscription

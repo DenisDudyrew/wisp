@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Правая колонка: точки (конфиги) с выбором, импортом, удалением.
@@ -6,6 +7,42 @@ struct PointsView: View {
     @State private var showImport = false
     @State private var showRoutes = false
     @State private var importText = ""
+    @State private var collapsedGroups: Set<String> = []
+
+    /// Точки группируются по подпискам (как в Happ): у каждой подписки своя
+    /// карточка провайдера, вручную добавленные точки — отдельной группой.
+    private struct PointGroup: Identifiable {
+        let id: String
+        let subscription: ConfigStore.StoredSubscription?
+        let configs: [ConfigStore.StoredConfig]
+    }
+
+    private var pointGroups: [PointGroup] {
+        var groups = state.subscriptions.map { subscription in
+            PointGroup(
+                id: subscription.id,
+                subscription: subscription,
+                configs: state.configs.filter { $0.subscriptionId == subscription.id }
+            )
+        }
+        let knownIds = Set(state.subscriptions.map(\.id))
+        let manual = state.configs.filter {
+            guard let subscriptionId = $0.subscriptionId else { return true }
+            return !knownIds.contains(subscriptionId)
+        }
+        if !manual.isEmpty || groups.isEmpty {
+            groups.append(PointGroup(id: "manual", subscription: nil, configs: manual))
+        }
+        return groups
+    }
+
+    private func toggleGroup(_ id: String) {
+        if collapsedGroups.contains(id) {
+            collapsedGroups.remove(id)
+        } else {
+            collapsedGroups.insert(id)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -122,19 +159,57 @@ struct PointsView: View {
 
     private var list: some View {
         ScrollView {
-            LazyVStack(spacing: 8) {
-                ForEach(state.configs) { cfg in
-                    PointRow(
-                        config: cfg,
-                        ping: state.pings[cfg.id],
-                        isSelected: cfg.id == state.selectedId,
-                        onSelect: { state.selectedId = cfg.id },
-                        onDelete: { state.delete(cfg) }
-                    )
+            LazyVStack(spacing: 14) {
+                ForEach(pointGroups) { group in
+                    VStack(spacing: 8) {
+                        if let subscription = group.subscription {
+                            SubscriptionProviderCard(
+                                subscription: subscription,
+                                pointsCount: group.configs.count,
+                                collapsed: collapsedGroups.contains(group.id),
+                                refreshing: state.isRefreshingSubscriptions,
+                                onToggle: { toggleGroup(group.id) },
+                                onRefresh: { Task { await state.refreshSubscription(subscription) } }
+                            )
+                        } else {
+                            manualGroupHeader(count: group.configs.count, id: group.id)
+                        }
+                        if !collapsedGroups.contains(group.id) {
+                            ForEach(group.configs) { cfg in
+                                PointRow(
+                                    config: cfg,
+                                    ping: state.pings[cfg.id],
+                                    isSelected: cfg.id == state.selectedId,
+                                    onSelect: { state.selectedId = cfg.id },
+                                    onDelete: { state.delete(cfg) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
             .padding(12)
         }
+    }
+
+    private func manualGroupHeader(count: Int, id: String) -> some View {
+        Button { toggleGroup(id) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: collapsedGroups.contains(id) ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                Text("Добавленные вручную")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(count)")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Lime.textFaint)
+                Spacer()
+            }
+            .foregroundStyle(Lime.textMuted)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var addButton: some View {
@@ -381,5 +456,120 @@ private struct PingBars: View {
             }
         }
         .frame(height: 14)
+    }
+}
+
+
+/// Карточка подписки/провайдера над группой его точек: название, время
+/// обновления, израсходованный трафик, срок окончания и объявление —
+/// данные из заголовков подписки (profile-title, subscription-userinfo, …).
+private struct SubscriptionProviderCard: View {
+    let subscription: ConfigStore.StoredSubscription
+    let pointsCount: Int
+    let collapsed: Bool
+    let refreshing: Bool
+    let onToggle: () -> Void
+    let onRefresh: () -> Void
+
+    private static let updatedFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd.MM.yyyy HH:mm"
+        return formatter
+    }()
+
+    private static let expiryFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "dd.MM.yyyy"
+        return formatter
+    }()
+
+    private static func formatBytes(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button(action: onToggle) {
+                    HStack(spacing: 8) {
+                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(subscription.name)
+                            .font(.system(size: 13, weight: .bold))
+                            .lineLimit(1)
+                        Text("\(pointsCount)")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(Lime.textFaint)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                if let supportURL = subscription.supportURL, let url = URL(string: supportURL) {
+                    Button { NSWorkspace.shared.open(url) } label: {
+                        Image(systemName: "paperplane")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Lime.chipText)
+                    .help("Поддержка провайдера")
+                }
+                Button(action: onRefresh) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Lime.chipText)
+                .disabled(refreshing)
+                .help("Обновить подписку")
+            }
+
+            HStack(spacing: 6) {
+                if let updatedAt = subscription.updatedAt {
+                    Text("Обновлено: \(Self.updatedFormatter.string(from: updatedAt))")
+                }
+                if let hours = subscription.updateIntervalHours {
+                    Text("· Автообновление: \(hours) ч")
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(Lime.textFaint)
+
+            if let used = subscription.usedBytes {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 11))
+                    if let total = subscription.totalBytes, total > 0 {
+                        ProgressView(value: Double(used), total: Double(total))
+                            .tint(Lime.acid)
+                        Text("\(Self.formatBytes(used)) / \(Self.formatBytes(total))")
+                    } else {
+                        // total = 0 у панелей означает «безлимит».
+                        Text("\(Self.formatBytes(used)) / ∞")
+                    }
+                    Spacer()
+                    if let expiresAt = subscription.expiresAt {
+                        Text("Истекает: \(Self.expiryFormatter.string(from: expiresAt))")
+                            .foregroundStyle(expiresAt < Date() ? Color(hex: 0xF0B2A9) : Lime.textMuted)
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Lime.textMuted)
+            } else if let expiresAt = subscription.expiresAt {
+                Text("Истекает: \(Self.expiryFormatter.string(from: expiresAt))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(expiresAt < Date() ? Color(hex: 0xF0B2A9) : Lime.textMuted)
+            }
+
+            if let announce = subscription.announce {
+                Text(announce)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Lime.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .background(Lime.chipBg, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Lime.chipBorder))
     }
 }

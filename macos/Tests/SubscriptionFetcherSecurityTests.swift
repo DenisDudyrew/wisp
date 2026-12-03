@@ -85,6 +85,50 @@ enum SubscriptionFetcherSecurityTests {
             fatalError("loopback URL failed for an unexpected reason: \(error)")
         }
 
+        check(curlConfig.contains("WISP_H_USERINFO:%header{subscription-userinfo}"),
+              "provider headers are not captured in curl write-out")
+
+        // Заголовки провайдера: разбор subscription-userinfo и соседних полей.
+        let provider = SubscriptionFetcher.parseProviderInfo(
+            userinfo: "upload=1073741824; download=2147483648; total=1099511627776; expire=1798675200",
+            title: "Velvet VPN",
+            updateInterval: "12",
+            announce: "Плановые работы в ночь на пятницу",
+            supportURL: "https://t.me/velvet_support"
+        )
+        check(provider?.title == "Velvet VPN", "profile-title was not parsed")
+        check(provider?.uploadBytes == 1_073_741_824, "upload bytes were not parsed")
+        check(provider?.downloadBytes == 2_147_483_648, "download bytes were not parsed")
+        check(provider?.totalBytes == 1_099_511_627_776, "total bytes were not parsed")
+        check(provider?.expiresAt == Date(timeIntervalSince1970: 1_798_675_200), "expire was not parsed")
+        check(provider?.updateIntervalHours == 12, "profile-update-interval was not parsed")
+        check(provider?.announce?.contains("Плановые работы") == true, "announce was not parsed")
+        check(provider?.supportURL == "https://t.me/velvet_support", "support-url was not parsed")
+
+        let base64Title = Data("StealthSurf VPN".utf8).base64EncodedString()
+        check(SubscriptionFetcher.parseProviderInfo(
+            userinfo: nil, title: "base64:\(base64Title)", updateInterval: nil,
+            announce: nil, supportURL: nil
+        )?.title == "StealthSurf VPN", "base64 profile-title was not decoded")
+
+        let unlimited = SubscriptionFetcher.parseProviderInfo(
+            userinfo: "upload=0; download=0; total=0; expire=0",
+            title: nil, updateInterval: nil, announce: nil, supportURL: nil
+        )
+        check(unlimited?.totalBytes == 0, "unlimited total was not preserved")
+        check(unlimited?.expiresAt == nil, "expire=0 must mean no expiry date")
+
+        check(SubscriptionFetcher.parseProviderInfo(
+            userinfo: "garbage", title: nil, updateInterval: "abc",
+            announce: nil, supportURL: "http://insecure.example"
+        ) == nil, "meaningless or unsafe headers must yield nil")
+
+        let longTitle = String(repeating: "x", count: 500)
+        check(SubscriptionFetcher.parseProviderInfo(
+            userinfo: nil, title: longTitle, updateInterval: nil,
+            announce: nil, supportURL: nil
+        )?.title?.count == 200, "oversized profile-title was not truncated")
+
         print("SubscriptionFetcher security checks passed")
     }
 

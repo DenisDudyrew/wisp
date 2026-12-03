@@ -18,11 +18,31 @@ enum SubscriptionFetcher {
     struct Result {
         let data: Data
         let finalURL: URL
+        /// Метаданные провайдера из HTTP-заголовков подписки (как в Happ/Streisand):
+        /// profile-title, subscription-userinfo, profile-update-interval, announce.
+        let provider: ProviderInfo?
+    }
+
+    /// Информация о провайдере, которую панели подписок отдают заголовками.
+    struct ProviderInfo: Equatable {
+        var title: String?
+        var updateIntervalHours: Int?
+        var uploadBytes: UInt64?
+        var downloadBytes: UInt64?
+        var totalBytes: UInt64?
+        var expiresAt: Date?
+        var announce: String?
+        var supportURL: String?
     }
 
     private struct CurlResult: Sendable {
         let statusCode: Int
         let redirectURL: String?
+        let userinfo: String?
+        let title: String?
+        let updateInterval: String?
+        let announce: String?
+        let supportURL: String?
     }
 
     private static let maximumRedirects = 3
@@ -70,7 +90,12 @@ enum SubscriptionFetcher {
             guard let response else { throw FetchError.transferFailed }
             if (200..<300).contains(response.statusCode) {
                 guard let responseData else { throw FetchError.badResponse }
-                return Result(data: responseData, finalURL: currentURL)
+                let provider = parseProviderInfo(
+                    userinfo: response.userinfo, title: response.title,
+                    updateInterval: response.updateInterval, announce: response.announce,
+                    supportURL: response.supportURL
+                )
+                return Result(data: responseData, finalURL: currentURL, provider: provider)
             }
 
             guard [301, 302, 303, 307, 308].contains(response.statusCode),
@@ -117,6 +142,79 @@ enum SubscriptionFetcher {
         if host.contains(":") || host.allSatisfy({ $0.isNumber || $0 == "." }) { return true }
         var address = in_addr()
         return host.withCString { inet_aton($0, &address) == 1 }
+    }
+
+    // MARK: - Заголовки провайдера
+
+    /// Разбирает стандартные заголовки подписки. Все поля опциональны и
+    /// ограничены по длине: заголовки приходят от внешнего сервера и попадают
+    /// в UI, поэтому обрезаем их до разумных размеров. Если осмысленных
+    /// заголовков нет вовсе — возвращаем nil, карточка провайдера тогда
+    /// показывает только название хоста и время обновления.
+    static func parseProviderInfo(userinfo: String?, title: String?,
+                                  updateInterval: String?, announce: String?,
+                                  supportURL: String?) -> ProviderInfo? {
+        var info = ProviderInfo()
+
+        if let title {
+            var value = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Happ/панели могут отдавать название как "base64:<...>".
+            if value.lowercased().hasPrefix("base64:") {
+                let encoded = String(value.dropFirst("base64:".count))
+                if let data = Data(base64Encoded: encoded.trimmingCharacters(in: .whitespaces)),
+                   let decoded = String(data: data, encoding: .utf8) {
+                    value = decoded
+                }
+            }
+            value = String(value.prefix(200)).trimmingCharacters(in: .whitespacesAndNewlines)
+            info.title = value.isEmpty ? nil : value
+        }
+
+        if let updateInterval, let hours = Int(updateInterval.trimmingCharacters(in: .whitespaces)),
+           hours > 0, hours <= 8760 {
+            info.updateIntervalHours = hours
+        }
+
+        if let announce {
+            let value = String(announce.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1000))
+            info.announce = value.isEmpty ? nil : value
+        }
+
+        if let supportURL {
+            let value = String(supportURL.trimmingCharacters(in: .whitespaces).prefix(500))
+            // Ссылка может попасть в UI — разрешаем только HTTPS.
+            if let url = URL(string: value), url.scheme?.lowercased() == "https", url.host != nil {
+                info.supportURL = value
+            }
+        }
+
+        if let userinfo {
+            for pair in userinfo.split(separator: ";") {
+                let parts = pair.split(separator: "=", maxSplits: 1)
+                guard parts.count == 2 else { continue }
+                let key = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
+                let rawValue = parts[1].trimmingCharacters(in: .whitespaces)
+                switch key {
+                case "upload": info.uploadBytes = parseByteCount(rawValue)
+                case "download": info.downloadBytes = parseByteCount(rawValue)
+                case "total": info.totalBytes = parseByteCount(rawValue)
+                case "expire":
+                    // Unix-секунды; 0 означает «без срока».
+                    if let seconds = Double(rawValue), seconds > 0, seconds < 41_000_000_000 {
+                        info.expiresAt = Date(timeIntervalSince1970: seconds)
+                    }
+                default: continue
+                }
+            }
+        }
+
+        return info == ProviderInfo() ? nil : info
+    }
+
+    private static func parseByteCount(_ raw: String) -> UInt64? {
+        if let value = UInt64(raw) { return value }
+        if let value = Double(raw), value >= 0, value < 1e18 { return UInt64(value) }
+        return nil
     }
 
     static func resolvePublicAddresses(for host: String) throws -> [String] {
@@ -268,11 +366,24 @@ enum SubscriptionFetcher {
         }
         let redirectLine = metadata.split(separator: "\n").first(where: { $0.hasPrefix("WISP_REDIRECT:") })
         let redirectURL = redirectLine.map { String($0.dropFirst("WISP_REDIRECT:".count)) }
+        func headerValue(_ prefix: String) -> String? {
+            metadata.split(separator: "\n").first(where: { $0.hasPrefix(prefix) })
+                .map { String($0.dropFirst(prefix.count)) }
+        }
 
         let values = try bodyURL.resourceValues(forKeys: [.fileSizeKey])
         guard let size = values.fileSize else { throw FetchError.badResponse }
         guard size <= maximumBytes else { throw FetchError.tooLarge }
-        return (CurlResult(statusCode: statusCode, redirectURL: redirectURL), try Data(contentsOf: bodyURL))
+        let result = CurlResult(
+            statusCode: statusCode,
+            redirectURL: redirectURL,
+            userinfo: headerValue("WISP_H_USERINFO:"),
+            title: headerValue("WISP_H_TITLE:"),
+            updateInterval: headerValue("WISP_H_INTERVAL:"),
+            announce: headerValue("WISP_H_ANNOUNCE:"),
+            supportURL: headerValue("WISP_H_SUPPORT:")
+        )
+        return (result, try Data(contentsOf: bodyURL))
     }
 
     static func makeCurlConfig(url: URL, host: String, address: String,
@@ -295,7 +406,7 @@ enum SubscriptionFetcher {
             "header = \"Accept: text/plain, */*;q=0.8\"",
             "resolve = \"\(escapeConfig(resolveAddress))\"",
             "output = \"\(escapeConfig(bodyURL.path))\"",
-            "write-out = \"WISP_STATUS:%{http_code}\\nWISP_REDIRECT:%{redirect_url}\\n\"",
+            "write-out = \"WISP_STATUS:%{http_code}\\nWISP_REDIRECT:%{redirect_url}\\nWISP_H_USERINFO:%header{subscription-userinfo}\\nWISP_H_TITLE:%header{profile-title}\\nWISP_H_INTERVAL:%header{profile-update-interval}\\nWISP_H_ANNOUNCE:%header{announce}\\nWISP_H_SUPPORT:%header{support-url}\\n\"",
             "url = \"\(escapeConfig(url.absoluteString))\"",
         ].joined(separator: "\n") + "\n"
     }

@@ -365,6 +365,21 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Обновление одной подписки из её карточки в списке точек.
+    func refreshSubscription(_ subscription: ConfigStore.StoredSubscription) async {
+        guard !isRefreshingSubscriptions else { return }
+        isRefreshingSubscriptions = true
+        defer { isRefreshingSubscriptions = false }
+        do {
+            _ = try await ConfigStore.shared.refreshSubscription(url: subscription.url)
+            reload()
+            importError = nil
+            showToast("Подписка «\(subscription.name)» обновлена")
+        } catch {
+            importError = error.localizedDescription
+        }
+    }
+
     func refreshSubscriptions() async {
         guard !isRefreshingSubscriptions else { return }
         let sources = ConfigStore.shared.loadSubscriptions()
