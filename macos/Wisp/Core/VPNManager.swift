@@ -119,9 +119,12 @@ final class VPNManager: ObservableObject {
         }
     }
 
-    func reportHealth(_ healthy: Bool, for token: String) {
+    func reportHealth(_ healthy: Bool, for token: String, searchingForPoint: Bool = false) {
         guard clashAPIToken == token, state.canDisconnect else { return }
-        let next: State = healthy ? .on : .degraded("Туннель запущен, но проверка трафика не прошла")
+        let message = searchingForPoint
+            ? "Проверка трафика не прошла. Ищу рабочую точку…"
+            : "Туннель запущен, но проверка трафика не прошла"
+        let next: State = healthy ? .on : .degraded(message)
         if next != state { state = next }
     }
 

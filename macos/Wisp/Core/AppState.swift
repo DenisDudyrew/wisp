@@ -187,36 +187,43 @@ final class AppState: ObservableObject {
             try? await Task.sleep(for: .seconds(1))
             while !Task.isCancelled {
                 guard let self, self.monitoredToken == token else { return }
-                await self.checkTunnelHealth(token: token)
-                try? await Task.sleep(for: .seconds(20))
+                let healthy = await self.checkTunnelHealth(token: token)
+                // Запрос к группе может завершиться сразу, если sing-box уже перебирает точки.
+                try? await Task.sleep(for: .seconds(healthy ? 20 : 5))
             }
         }
     }
 
-    private func checkTunnelHealth(token: String) async {
-        var healthy = await probeTunnel()
-        if !healthy, !Task.isCancelled, monitoredToken == token {
-            // sing-box may still be starting or selecting its initial outbound.
-            let failedTag = stats.activeTag
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, monitoredToken == token else { return }
-            await stats.forceGroupRecheck()
-            healthy = await probeTunnel()
-            guard !Task.isCancelled, monitoredToken == token else { return }
-            if !healthy, let failedTag,
-               let failed = configs.first(where: { $0.outboundTag == failedTag }) {
+    private func checkTunnelHealth(token: String) async -> Bool {
+        var probe = await probeTunnel()
+        guard !Task.isCancelled, monitoredToken == token else { return false }
+        if !probe.healthy {
+            // Проверка отдельной точки уже может переключить группу sing-box.
+            if !probe.outboundHealthy, let tag = probe.route?.tag,
+               let failed = configs.first(where: { $0.outboundTag == tag }) {
                 QualityHistoryStore.shared.record([(id: failed.id, latencyMs: nil)])
             }
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, monitoredToken == token else { return false }
+            probe = await probeTunnel()
+            guard !Task.isCancelled, monitoredToken == token else { return false }
+            if !probe.healthy, probe.route?.hasAutomaticGroup == true {
+                vpn.reportHealth(false, for: token, searchingForPoint: true)
+                await stats.forceGroupRecheck()
+                guard !Task.isCancelled, monitoredToken == token else { return false }
+                probe = await probeTunnel()
+            }
         }
-        guard !Task.isCancelled, monitoredToken == token else { return }
-        vpn.reportHealth(healthy, for: token)
+        guard !Task.isCancelled, monitoredToken == token else { return false }
+        vpn.reportHealth(probe.healthy, for: token, searchingForPoint: probe.route?.hasAutomaticGroup == true)
+        return probe.healthy
     }
 
-    private func probeTunnel() async -> Bool {
-        async let outboundWorks = stats.checkActiveOutbound()
+    private func probeTunnel() async -> (route: ClashMonitor.ActiveRoute?, outboundHealthy: Bool, healthy: Bool) {
+        async let outboundCheck = stats.checkActiveOutbound()
         async let systemTrafficWorks = Self.probeSystemTraffic()
-        let (outbound, systemTraffic) = await (outboundWorks, systemTrafficWorks)
-        return outbound && systemTraffic
+        let (outbound, systemTraffic) = await (outboundCheck, systemTrafficWorks)
+        return (outbound.route, outbound.healthy, outbound.healthy && systemTraffic)
     }
 
     private static func probeSystemTraffic() async -> Bool {

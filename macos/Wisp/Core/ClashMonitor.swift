@@ -5,6 +5,21 @@ import Foundation
 /// /proxies — задержку активного outbound.
 @MainActor
 final class ClashMonitor: ObservableObject {
+    struct ActiveRoute {
+        let tag: String
+        let hasAutomaticGroup: Bool
+
+        init?(proxies: [String: [String: Any]]) {
+            guard let finalTag = proxies["GLOBAL"]?["now"] as? String else { return nil }
+            hasAutomaticGroup = finalTag == "wisp-auto"
+            let tag = hasAutomaticGroup ? proxies[finalTag]?["now"] as? String : finalTag
+            guard let tag, !tag.isEmpty, tag != "direct", tag != "block", proxies[tag] != nil else {
+                return nil
+            }
+            self.tag = tag
+        }
+    }
+
     @Published private(set) var downMbps: Double?
     @Published private(set) var upMbps: Double?
     @Published private(set) var activeDelayMs: Int?
@@ -17,7 +32,6 @@ final class ClashMonitor: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var running = false
     private var secret: String?
-    private var automaticGroup = false
 
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -44,34 +58,34 @@ final class ClashMonitor: ObservableObject {
         activeDelayMs = nil
         activeTag = nil
         secret = nil
-        automaticGroup = false
     }
 
     // MARK: - Проверка активного маршрута
 
-    /// The delay endpoint dials through the configured outbound. A normal
-    /// URLSession request could pass through a user's direct routing rule.
-    func checkActiveOutbound() async -> Bool {
-        guard let secret, let proxies = await fetchProxies(),
-              let tag = proxies["GLOBAL"]?["now"] as? String,
-              tag != "direct", tag != "block", proxies[tag] != nil,
-              let url = URL(string: "http://\(base)/proxies/\(tag)/delay?timeout=5000") else { return false }
+    /// Проверяем конкретную точку: Clash API обновляет её историю и выбор
+    /// группы после пробы. Системный запрос может идти по правилу direct.
+    func checkActiveOutbound() async -> (route: ActiveRoute?, healthy: Bool) {
+        guard let secret, let proxies = await fetchProxies(), let route = ActiveRoute(proxies: proxies),
+              let url = URL(string: "http://\(base)/proxies/\(route.tag)/delay?timeout=5000") else {
+            return (nil, false)
+        }
         var request = URLRequest(url: url)
         request.timeoutInterval = 7
         request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
         do {
             let (_, response) = try await session.data(for: request)
-            return self.secret == secret && (response as? HTTPURLResponse)?.statusCode == 200
+            guard self.secret == secret, !Task.isCancelled else { return (nil, false) }
+            return (route, (response as? HTTPURLResponse)?.statusCode == 200)
         } catch {
-            return false
+            return (route, false)
         }
     }
 
     func forceGroupRecheck() async {
-        guard automaticGroup, let secret,
-              let url = URL(string: "http://\(base)/group/wisp-auto/delay?timeout=15000") else { return }
+        guard let secret,
+              let url = URL(string: "http://\(base)/group/wisp-auto/delay?timeout=35000") else { return }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 20
+        request.timeoutInterval = 40
         request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
         _ = try? await session.data(for: request)
     }
@@ -140,10 +154,9 @@ final class ClashMonitor: ObservableObject {
 
     private func pollDelay() async {
         guard let proxies = await fetchProxies(),
-              let finalTag = proxies["GLOBAL"]?["now"] as? String else { return }
-        let tag = (proxies[finalTag]?["now"] as? String) ?? finalTag
-        activeTag = tag.isEmpty ? nil : tag
-        let history = proxies[tag]?["history"] as? [[String: Any]]
+              let route = ActiveRoute(proxies: proxies) else { return }
+        activeTag = route.tag
+        let history = proxies[route.tag]?["history"] as? [[String: Any]]
         activeDelayMs = history?.last?["delay"] as? Int
     }
 
@@ -158,7 +171,6 @@ final class ClashMonitor: ObservableObject {
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let proxies = root["proxies"] as? [String: [String: Any]] else { return nil }
-            automaticGroup = proxies["GLOBAL"]?["now"] as? String == "wisp-auto"
             return proxies
         } catch {
             return nil
