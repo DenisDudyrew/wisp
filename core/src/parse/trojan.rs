@@ -5,7 +5,7 @@ use crate::model::*;
 
 /// trojan://password@host:port?sni=&security=&type=...#name
 pub fn parse(uri: &str) -> Result<Config, WispError> {
-    let url = parse_url(uri, "trojan")?;
+    let (url, explicit_port) = parse_url(uri, "trojan")?;
     let q = query_map(&url);
 
     let password = pct_decode(url.username());
@@ -30,12 +30,12 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, Some(443))?,
+        port: url_port(explicit_port, Some(443))?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::Trojan(TrojanConfig {
             password,
             tls,
-            transport: transport_from_query(&q),
+            transport: transport_from_query(&q)?,
         }),
     })
 }

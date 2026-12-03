@@ -17,6 +17,7 @@ final class ClashMonitor: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var running = false
     private var secret: String?
+    private var automaticGroup = false
 
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -43,31 +44,36 @@ final class ClashMonitor: ObservableObject {
         activeDelayMs = nil
         activeTag = nil
         secret = nil
+        automaticGroup = false
     }
 
-    // MARK: - Принудительная перепроверка группы
+    // MARK: - Проверка активного маршрута
 
-    /// Просит sing-box немедленно повторить urltest всей группы wisp-auto
-    /// (GET /group/wisp-auto/delay вызывает форсированный urlTest с пересчётом
-    /// выбора активной точки). Используется watchdog'ом, когда активная точка
-    /// молча перестала проксировать трафик: не ждём фонового интервала группы.
-    /// Возвращает true, если группа ответила успешно (это не гарантирует,
-    /// что нашлась рабочая точка — результат проверяется повторной пробой).
-    func forceGroupRecheck() async -> Bool {
-        guard running,
-              let url = URL(string: "http://\(base)/group/wisp-auto/delay?timeout=15000") else { return false }
+    /// The delay endpoint dials through the configured outbound. A normal
+    /// URLSession request could pass through a user's direct routing rule.
+    func checkActiveOutbound() async -> Bool {
+        guard let secret, let proxies = await fetchProxies(),
+              let tag = proxies["GLOBAL"]?["now"] as? String,
+              tag != "direct", tag != "block", proxies[tag] != nil,
+              let url = URL(string: "http://\(base)/proxies/\(tag)/delay?timeout=5000") else { return false }
         var request = URLRequest(url: url)
-        // Таймаут запроса чуть больше таймаута самой пробы группы.
-        request.timeoutInterval = 20
-        if let secret { request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization") }
+        request.timeoutInterval = 7
+        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
         do {
             let (_, response) = try await session.data(for: request)
-            let ok = (response as? HTTPURLResponse)?.statusCode == 200
-            await pollDelay()
-            return ok
+            return self.secret == secret && (response as? HTTPURLResponse)?.statusCode == 200
         } catch {
             return false
         }
+    }
+
+    func forceGroupRecheck() async {
+        guard automaticGroup, let secret,
+              let url = URL(string: "http://\(base)/group/wisp-auto/delay?timeout=15000") else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+        _ = try? await session.data(for: request)
     }
 
     // MARK: - WebSocket /traffic
@@ -102,10 +108,10 @@ final class ClashMonitor: ObservableObject {
     }
 
     private func scheduleReconnect(attempt: Int) {
-        guard running, attempt < 10 else { return }
+        guard running, let secret, attempt < 10 else { return }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            guard let self, self.running else { return }
+            guard let self, self.secret == secret else { return }
             self.openWebSocket(attempt: attempt + 1)
         }
     }
@@ -133,22 +139,29 @@ final class ClashMonitor: ObservableObject {
     }
 
     private func pollDelay() async {
-        guard running, let url = URL(string: "http://\(base)/proxies") else { return }
+        guard let proxies = await fetchProxies(),
+              let finalTag = proxies["GLOBAL"]?["now"] as? String else { return }
+        let tag = (proxies[finalTag]?["now"] as? String) ?? finalTag
+        activeTag = tag.isEmpty ? nil : tag
+        let history = proxies[tag]?["history"] as? [[String: Any]]
+        activeDelayMs = history?.last?["delay"] as? Int
+    }
+
+    private func fetchProxies() async -> [String: [String: Any]]? {
+        guard let secret, let url = URL(string: "http://\(base)/proxies") else { return nil }
         do {
             var request = URLRequest(url: url)
-            if let secret { request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization") }
-            let (data, _) = try await session.data(for: request)
-            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let proxies = root["proxies"] as? [String: [String: Any]] else { return }
-            let tag = (proxies["wisp-auto"]?["now"] as? String)
-                ?? SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId)
-            activeTag = tag
-            guard let tag, let proxy = proxies[tag],
-                  let history = proxy["history"] as? [[String: Any]],
-                  let delay = history.last?["delay"] as? Int else { return }
-            activeDelayMs = delay
+            request.timeoutInterval = 3
+            request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await session.data(for: request)
+            guard !Task.isCancelled, self.secret == secret,
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let proxies = root["proxies"] as? [String: [String: Any]] else { return nil }
+            automaticGroup = proxies["GLOBAL"]?["now"] as? String == "wisp-auto"
+            return proxies
         } catch {
-            // API ещё не поднялся после старта туннеля — ждём следующего цикла.
+            return nil
         }
     }
 }

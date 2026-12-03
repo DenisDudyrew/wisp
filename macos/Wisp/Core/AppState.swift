@@ -27,6 +27,7 @@ final class AppState: ObservableObject {
         }
     }
     @Published var importError: String?
+    @Published private(set) var importWarning: String?
     @Published private(set) var toastMessage: String?
     @Published private(set) var pings: [String: Int] = [:]
     @Published private(set) var isRefreshingSubscriptions = false
@@ -60,7 +61,7 @@ final class AppState: ObservableObject {
         refreshPings()
         vpn.$state
             .filter { $0 == .off }
-            .sink { [weak self] _ in self?.refreshPings() }
+            .sink { [weak self] _ in Task { self?.refreshPings() } }
             .store(in: &cancellables)
         // Пробрасываем изменения состояния VPN и статистики наружу: SwiftUI
         // перерисовывает ConnectView только по objectWillChange AppState, а без
@@ -72,19 +73,7 @@ final class AppState: ObservableObject {
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
         vpn.$state
-            .sink { [weak self] state in
-                if state == .on {
-                    self?.stats.start(secret: self?.vpn.clashAPIToken)
-                    self?.verifyActiveConnection()
-                    self?.startWatchdog()
-                } else {
-                    self?.stats.stop()
-                    self?.watchdogTask?.cancel()
-                    self?.watchdogTask = nil
-                    self?.lastActiveTag = nil
-                    self?.outageNotified = false
-                }
-            }
+            .sink { [weak self] state in self?.updateMonitoring(for: state) }
             .store(in: &cancellables)
         // Уведомляем только о фактической смене активной точки (поле `now`
         // группы): и когда sing-box переключился сам после ошибки дозвона,
@@ -97,7 +86,7 @@ final class AppState: ObservableObject {
                 defer { self.lastActiveTag = tag }
                 guard let previous = self.lastActiveTag, previous != tag else { return }
                 guard self.failoverNotifications else { return }
-                let name = self.configs.first { $0.id == tag }?.name ?? "другую точку"
+                let name = self.configs.first { $0.outboundTag == tag }?.name ?? "другую точку"
                 self.showToast("Переключились на \(name)")
             }
             .store(in: &cancellables)
@@ -146,7 +135,7 @@ final class AppState: ObservableObject {
             pings = [:]
             return
         }
-        guard vpn.state == .off || vpn.state == .disconnecting else { return }
+        guard vpn.state == .off else { return }
         Task {
             let measured = await withTaskGroup(of: (id: String, latencyMs: Int?).self) { group in
                 for cfg in targets {
@@ -177,127 +166,71 @@ final class AppState: ObservableObject {
         if let best { selectedId = best.id }
     }
 
-    // MARK: - Проверка, что точка реально пропускает трафик
+    // MARK: - Проверка трафика
 
-    /// Сколько подряд автопереключений после нерабочей точки уже сделано.
-    private var verifyAttempts = 0
-
-    /// После подключения проверяем, что через туннель действительно ходит
-    /// трафик. Точка может отвечать на TCP-пробы (и потому хорошо скориться),
-    /// но не проксировать — такие серверы запоминаем сбоем в истории качества
-    /// и в авторежимах сразу пробуем следующую лучшую точку.
-    private func verifyActiveConnection() {
-        let checkedId = selectedId
-        Task { [weak self] in
-            guard let self else { return }
-            // Даём туннелю подняться и DNS/маршрутам примениться.
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, self.vpn.state == .on else { return }
-            if await self.probeTunnel() {
-                self.verifyAttempts = 0
-                return
-            }
-            if let checkedId {
-                QualityHistoryStore.shared.record([(id: checkedId, latencyMs: nil)])
-            }
-            guard self.smartMode != .manual else {
-                self.showToast("Точка не пропускает трафик — попробуй другую")
-                return
-            }
-            guard self.verifyAttempts < 2 else {
-                self.verifyAttempts = 0
-                self.showToast("Не нашёл рабочую точку автоматически — выбери вручную")
-                return
-            }
-            self.verifyAttempts += 1
-            let previous = self.selectedId
-            self.chooseBestHistoricalPoint()
-            guard let next = self.selectedId, next != previous else {
-                self.showToast("Точка не работает, а других кандидатов нет")
-                return
-            }
-            let nextName = self.selectedConfig?.name ?? "следующую"
-            self.showToast("Точка не отвечает — переключаю на \(nextName)")
-            self.vpn.disconnect()
-            while !Task.isCancelled, self.vpn.state != .off {
-                try? await Task.sleep(for: .milliseconds(300))
-            }
-            guard !Task.isCancelled, self.vpn.state == .off else { return }
-            await self.vpn.connect()
-        }
-    }
-
-    /// Два запроса generate_204 через туннель с коротким таймаутом.
-    private func probeTunnel() async -> Bool {
-        guard let url = URL(string: "https://www.gstatic.com/generate_204") else { return false }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 6
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        for attempt in 0..<2 {
-            if let (_, response) = try? await session.data(from: url),
-               (response as? HTTPURLResponse)?.statusCode == 204 {
-                return true
-            }
-            if attempt == 0 { try? await Task.sleep(for: .seconds(2)) }
-        }
-        return false
-    }
-
-    // MARK: - Watchdog: мгновенное переключение при молчаливой смерти точки
-
-    /// Явный обрыв соединения sing-box обрабатывает сам: при ошибке дозвона
-    /// активная точка сразу исключается и группа переключается без ожидания
-    /// интервала. Но если точка принимает TCP и молча не проксирует трафик
-    /// («чёрная дыра»), ошибки дозвона нет — без watchdog переключение ждало
-    /// бы следующей фоновой пробы группы (30–60 с). Здесь мы сами проверяем
-    /// туннель и при сбое форсируем внеочередной urltest всей группы.
-    private var watchdogTask: Task<Void, Never>?
-    private var watchdogBusy = false
-    /// Чтобы тост «рабочая точка не найдена» не повторялся каждый цикл,
-    /// показываем его один раз на непрерывную серию сбоев.
-    private var outageNotified = false
+    private var healthTask: Task<Void, Never>?
+    private var monitoredToken: String?
     private var lastActiveTag: String?
 
-    private func startWatchdog() {
-        watchdogTask?.cancel()
-        watchdogTask = Task { [weak self] in
-            // Первые секунды туннель проверяет verifyActiveConnection.
-            try? await Task.sleep(for: .seconds(20))
+    private func updateMonitoring(for state: VPNManager.State) {
+        let token = state.canDisconnect ? vpn.clashAPIToken : nil
+        guard token != monitoredToken else { return }
+        healthTask?.cancel()
+        healthTask = nil
+        stats.stop()
+        lastActiveTag = nil
+        monitoredToken = token
+        guard let token else { return }
+        stats.start(secret: token)
+
+        healthTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
             while !Task.isCancelled {
-                guard let self, self.vpn.state == .on else { return }
-                // В ручном режиме и с единственной точкой группы нет —
-                // переключать нечего, поведение не меняем.
-                if self.smartMode != .manual, self.configs.count > 1 {
-                    await self.watchdogTick()
-                }
-                try? await Task.sleep(for: .seconds(10))
+                guard let self, self.monitoredToken == token else { return }
+                await self.checkTunnelHealth(token: token)
+                try? await Task.sleep(for: .seconds(20))
             }
         }
     }
 
-    private func watchdogTick() async {
-        guard !watchdogBusy else { return }
-        if await probeTunnel() {
-            outageNotified = false
-            return
+    private func checkTunnelHealth(token: String) async {
+        var healthy = await probeTunnel()
+        if !healthy, !Task.isCancelled, monitoredToken == token {
+            // sing-box may still be starting or selecting its initial outbound.
+            let failedTag = stats.activeTag
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, monitoredToken == token else { return }
+            await stats.forceGroupRecheck()
+            healthy = await probeTunnel()
+            guard !Task.isCancelled, monitoredToken == token else { return }
+            if !healthy, let failedTag,
+               let failed = configs.first(where: { $0.outboundTag == failedTag }) {
+                QualityHistoryStore.shared.record([(id: failed.id, latencyMs: nil)])
+            }
         }
-        watchdogBusy = true
-        defer { watchdogBusy = false }
-        // Сбой записываем фактически активной точке, а не выбранной в UI.
-        if let failed = stats.activeTag {
-            QualityHistoryStore.shared.record([(id: failed, latencyMs: nil)])
+        guard !Task.isCancelled, monitoredToken == token else { return }
+        vpn.reportHealth(healthy, for: token)
+    }
+
+    private func probeTunnel() async -> Bool {
+        async let outboundWorks = stats.checkActiveOutbound()
+        async let systemTrafficWorks = Self.probeSystemTraffic()
+        let (outbound, systemTraffic) = await (outboundWorks, systemTrafficWorks)
+        return outbound && systemTraffic
+    }
+
+    private static func probeSystemTraffic() async -> Bool {
+        guard let url = URL(string: "https://www.gstatic.com/generate_204") else { return false }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.timeoutIntervalForRequest = 6
+        configuration.timeoutIntervalForResource = 8
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        guard let (_, response) = try? await session.data(from: url), response.url == url else {
+            return false
         }
-        _ = await stats.forceGroupRecheck()
-        guard !Task.isCancelled, vpn.state == .on else { return }
-        if await probeTunnel() {
-            outageNotified = false
-            return
-        }
-        if !outageNotified {
-            outageNotified = true
-            showToast("Туннель не пропускает трафик — рабочая точка не найдена")
-        }
+        return (response as? HTTPURLResponse)?.statusCode == 204
     }
 
     func importFromClipboard() {
@@ -310,6 +243,7 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func importText(_ text: String) async -> Bool {
+        importWarning = nil
         guard text.utf8.count <= 4 * 1024 * 1024 else {
             importError = "Импортируемые данные превышают лимит 4 МБ"
             return false
@@ -327,7 +261,7 @@ final class AppState: ObservableObject {
         }
 
         do {
-            let configs = try ConfigStore.shared.importUri(trimmed)
+            let (configs, warning) = try ConfigStore.shared.importUri(trimmed)
             reload()
             let loadedIDs = Set(self.configs.map(\.id))
             let importedIDs = Set(configs.map(\.id))
@@ -336,6 +270,7 @@ final class AppState: ObservableObject {
                 return false
             }
             importError = nil
+            importWarning = warning
             showToast("Добавлено точек: \(configs.count) ✨")
             return true
         } catch {
@@ -346,6 +281,7 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func addSubscription(url: String) async -> Bool {
+        importWarning = nil
         isRefreshingSubscriptions = true
         defer { isRefreshingSubscriptions = false }
         do {
@@ -418,5 +354,10 @@ final class AppState: ObservableObject {
 
     var selectedConfig: ConfigStore.StoredConfig? {
         configs.first { $0.id == selectedId }
+    }
+
+    var activeConfig: ConfigStore.StoredConfig? {
+        guard let tag = stats.activeTag else { return nil }
+        return configs.first { $0.outboundTag == tag }
     }
 }

@@ -3,12 +3,19 @@ import Foundation
 /// Управление процессом sing-box: запись конфига, запуск/остановка, статус.
 /// Выполняется от root внутри launchd daemon'а.
 final class SingBoxRunner: NSObject, WispHelperProtocol {
-    private let workDir = URL(fileURLWithPath: "/Library/Application Support/Wisp", isDirectory: true)
+    private let workDir: URL
+    private let executableOverride: URL?
     private var process: Process?
     private var startedAt: Date?
     private var lastError: String?
     private var apiToken: String?
     private let lock = NSLock()
+
+    init(workDir: URL = URL(fileURLWithPath: "/Library/Application Support/Wisp", isDirectory: true),
+         executableOverride: URL? = nil) {
+        self.workDir = workDir
+        self.executableOverride = executableOverride
+    }
 
     /// Путь к бинарнику sing-box: лежит рядом с helper'ом
     /// (Wisp.app/Contents/Library/LaunchServices/).
@@ -17,6 +24,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     /// BundleProgram ("Contents/Library/..."), и URL(fileURLWithPath:) разворачивает
     /// его от cwd daemon'а ("/"), получается "/Contents/..." — фальшивый путь.
     private var singBoxURL: URL {
+        if let executableOverride { return executableOverride }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         var size = UInt32(buffer.count)
         _NSGetExecutablePath(&buffer, &size)
@@ -48,16 +56,20 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     func stopTunnel(withReply reply: @escaping (String?) -> Void) {
         lock.lock()
         defer { lock.unlock() }
-        stopLocked()
-        reply(nil)
+        do {
+            try stopLocked()
+            lastError = nil
+            reply(nil)
+        } catch {
+            reply(error.localizedDescription)
+        }
     }
 
     func status(withReply reply: @escaping (NSDictionary) -> Void) {
         lock.lock()
-        let running = process?.isRunning ?? false
-        if !running { process = nil; apiToken = nil; startedAt = nil }
+        if let process, !process.isRunning { finishLocked(process) }
         var dict: [String: Any] = [
-            "running": running,
+            "running": process != nil,
         ]
         if let startedAt { dict["startedAt"] = startedAt }
         if let apiToken { dict["apiToken"] = apiToken }
@@ -74,13 +86,18 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
             guard let apiToken else { throw HelperError.invalidConfig }
             return (startedAt, apiToken) // уже запущен — идемпотентно
         }
-        stopLocked()
+        try stopLocked()
         try validateInputs(rawURIs: rawURIs, selectedRawURI: selectedRawURI, mode: mode,
                            directDomains: directDomains, proxyDomains: proxyDomains)
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let configJSON = try singboxSmartConfig(rawUris: rawURIs, selectedRawUri: selectedRawURI,
+        let configJSON: String
+        do {
+            configJSON = try singboxSmartConfig(rawUris: rawURIs, selectedRawUri: selectedRawURI,
                                                 mode: mode, directDomains: directDomains,
                                                 proxyDomains: proxyDomains, tunName: "utun9")
+        } catch WispError.UnsupportedTransport {
+            throw HelperError.unsupportedTransport
+        }
         let configJSONWithToken = try addAPIToken(token, to: configJSON)
         try validateConfig(configJSONWithToken)
 
@@ -116,15 +133,8 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
             process.standardOutput = logHandle
             process.standardError = logHandle
             process.terminationHandler = { [weak self] proc in
-                self?.lock.lock()
-                if proc.terminationReason != .exit || proc.terminationStatus != 0 {
-                    self?.lastError = "sing-box завершился с кодом \(proc.terminationStatus)"
-                }
-                self?.startedAt = nil
-                self?.process = nil
-                try? FileManager.default.removeItem(at: self?.workDir.appendingPathComponent("active-config.json") ?? URL(fileURLWithPath: "/nonexistent"))
-                self?.lock.unlock()
-                HelperLog.write("sing-box завершился: код \(proc.terminationStatus)")
+                guard let self else { return }
+                self.lock.withLock { self.finishLocked(proc) }
             }
             try process.run()
 
@@ -231,25 +241,40 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
         }
     }
 
-    private func stopLocked() {
-        guard let process, process.isRunning else {
-            self.process = nil
-            startedAt = nil
-            apiToken = nil
-            try? FileManager.default.removeItem(at: workDir.appendingPathComponent("active-config.json"))
-            return
+    private func finishLocked(_ exited: Process) {
+        guard process === exited else { return }
+        if exited.terminationReason != .exit || exited.terminationStatus != 0 {
+            lastError = "sing-box завершился с кодом \(exited.terminationStatus)"
         }
-        // SIGTERM: sing-box корректно снимает auto_route/strict_route маршруты и utun.
-        process.terminate()
-        let deadline = Date().addingTimeInterval(5)
-        while process.isRunning, Date() < deadline {
+        clearTunnelLocked()
+        HelperLog.write("sing-box завершился: код \(exited.terminationStatus)")
+    }
+
+    private func stopLocked() throws {
+        if let process, process.isRunning {
+            // SIGTERM lets sing-box remove the TUN routes before a new start.
+            process.terminate()
+            waitForExit(process, timeout: .seconds(5))
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                HelperLog.write("sing-box не вышел по SIGTERM за 5с — SIGKILL (маршруты могли остаться)")
+                waitForExit(process, timeout: .seconds(2))
+                guard !process.isRunning else { throw HelperError.stopTimedOut }
+            }
+        }
+        clearTunnelLocked()
+    }
+
+    private func waitForExit(_ process: Process, timeout: Duration) {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while process.isRunning, clock.now < deadline {
             Thread.sleep(forTimeInterval: 0.05)
         }
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
-            HelperLog.write("sing-box не вышел по SIGTERM за 5с — SIGKILL (маршруты могли остаться)")
-        }
-        self.process = nil
+    }
+
+    private func clearTunnelLocked() {
+        process = nil
         startedAt = nil
         apiToken = nil
         try? FileManager.default.removeItem(at: workDir.appendingPathComponent("active-config.json"))
@@ -258,6 +283,8 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     enum HelperError: LocalizedError {
         case singBoxMissing(String)
         case invalidConfig
+        case unsupportedTransport
+        case stopTimedOut
 
         var errorDescription: String? {
             switch self {
@@ -265,6 +292,10 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
                 "Не найден исполняемый sing-box по пути \(path) — переустанови Wisp"
             case .invalidConfig:
                 "Helper отклонил конфигурацию: проверка безопасности не пройдена"
+            case .unsupportedTransport:
+                "Wisp не поддерживает транспорт этой точки. Выбери другую."
+            case .stopTimedOut:
+                "sing-box ещё работает. Повтори отключение."
             }
         }
     }

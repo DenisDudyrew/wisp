@@ -17,7 +17,7 @@ fn required_key(value: Option<&String>, field: &str) -> Result<String, WispError
 /// wireguard://private-key@host:port?publickey=...&address=...&mtu=...#name
 pub fn parse(uri: &str) -> Result<Config, WispError> {
     let normalised = uri.replacen("wg://", "wireguard://", 1);
-    let url = parse_url(&normalised, "wireguard")?;
+    let (url, explicit_port) = parse_url(&normalised, "wireguard")?;
     let q = query_map(&url);
     let private_key = required_key(Some(&pct_decode(url.username())), "private key")?;
     let public_key = required_key(
@@ -100,7 +100,7 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, Some(51820))?,
+        port: url_port(explicit_port, Some(51820))?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::WireGuard(WireGuardConfig {
             private_key,

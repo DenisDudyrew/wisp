@@ -55,10 +55,10 @@ struct PointsView: View {
             } else {
                 list
             }
-            if let error = state.importError {
-                Text(error)
+            if let message = state.importError ?? state.importWarning {
+                Text(message)
                     .font(.caption)
-                    .foregroundStyle(Color(hex: 0xF0B2A9))
+                    .foregroundStyle(state.importError == nil ? Lime.amb : Color(hex: 0xF0B2A9))
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Lime.panel)
@@ -299,7 +299,7 @@ struct PointsView: View {
     private var routesSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Маршруты доменов").font(.headline)
-            Text("Один домен в строке. Правила применятся при следующем подключении.")
+            Text("Один домен в строке. При пересечении правил приоритет у «Всегда через VPN». Изменения применятся при следующем подключении.")
                 .font(.caption).foregroundStyle(Lime.textMuted)
             Text("Напрямую, мимо VPN").font(.subheadline.weight(.semibold))
             TextEditor(text: $state.directDomainsText)
@@ -592,6 +592,12 @@ private struct SubscriptionProviderCard: View {
                 Text(announce)
                     .font(.system(size: 11))
                     .foregroundStyle(Lime.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let warning = subscription.importWarning {
+                Text(warning)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Lime.amb)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

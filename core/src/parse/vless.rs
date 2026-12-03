@@ -4,7 +4,7 @@ use crate::model::*;
 
 /// vless://uuid@host:port?security=&type=&sni=&flow=...#name
 pub fn parse(uri: &str) -> Result<Config, WispError> {
-    let url = parse_url(uri, "vless")?;
+    let (url, explicit_port) = parse_url(uri, "vless")?;
     let q = query_map(&url);
 
     let uuid = pct_decode(url.username());
@@ -40,12 +40,12 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
         _ => {}
     }
 
-    let transport = transport_from_query(&q);
+    let transport = transport_from_query(&q)?;
 
     Ok(Config {
         name: fragment_name(&url),
         server: url_host(&url)?,
-        port: url_port(&url, None)?,
+        port: url_port(explicit_port, None)?,
         raw_uri: uri.to_string(),
         kind: ConfigKind::Vless(VlessConfig {
             uuid,
@@ -57,7 +57,9 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
     })
 }
 
-pub fn transport_from_query(q: &std::collections::HashMap<String, String>) -> Transport {
+pub fn transport_from_query(
+    q: &std::collections::HashMap<String, String>,
+) -> Result<Transport, WispError> {
     let mut t = Transport::default();
     let ty = q.get("type").map(String::as_str).unwrap_or("tcp");
     match ty {
@@ -80,7 +82,7 @@ pub fn transport_from_query(q: &std::collections::HashMap<String, String>) -> Tr
             t.path = q.get("path").cloned().filter(|s| !s.is_empty());
             t.host = q.get("host").cloned().filter(|s| !s.is_empty());
         }
-        "tcp" => {
+        "" | "tcp" | "raw" => {
             t.network = Network::Tcp;
             if q.get("headerType").map(String::as_str) == Some("http") {
                 t.header_type_http = true;
@@ -88,9 +90,7 @@ pub fn transport_from_query(q: &std::collections::HashMap<String, String>) -> Tr
                 t.host = q.get("host").cloned().filter(|s| !s.is_empty());
             }
         }
-        _ => {
-            t.network = Network::Tcp;
-        }
+        _ => return Err(WispError::UnsupportedTransport),
     }
-    t
+    Ok(t)
 }

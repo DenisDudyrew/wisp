@@ -54,6 +54,32 @@ pub fn parse_subscription_content(content: &str) -> Result<Vec<ConfigInfo>, Wisp
     cfgs.iter().map(to_info).collect()
 }
 
+#[derive(Debug, Default, uniffi::Record, serde::Serialize)]
+pub struct SkippedProfiles {
+    pub unsupported_transport: u32,
+    pub unsupported_transport_lines: Vec<u32>,
+    pub unsupported_scheme: u32,
+    pub unsupported_scheme_lines: Vec<u32>,
+    pub invalid: u32,
+    pub invalid_lines: Vec<u32>,
+}
+
+#[derive(Debug, uniffi::Record)]
+pub struct SubscriptionImport {
+    pub configs: Vec<ConfigInfo>,
+    pub skipped: SkippedProfiles,
+}
+
+/// Parse a subscription and report rejected profiles without returning their URIs.
+#[uniffi::export]
+pub fn parse_subscription_report(content: &str) -> Result<SubscriptionImport, WispError> {
+    let (configs, skipped) = subscription::parse_subscription_with_report(content)?;
+    Ok(SubscriptionImport {
+        configs: configs.iter().map(to_info).collect::<Result<_, _>>()?,
+        skipped,
+    })
+}
+
 /// Minimal full sing-box config (tun in, this config out) as JSON.
 /// The packet-tunnel extension feeds this string to libbox.
 #[uniffi::export]
@@ -94,20 +120,26 @@ pub fn singbox_smart_config(
     {
         return Err(WispError::TooManyRouteDomains);
     }
-    let parsed = raw_uris
-        .iter()
-        .map(|raw| parse_uri(raw))
-        .collect::<Result<Vec<_>, _>>()?;
     let mut seen = std::collections::HashSet::new();
-    let configs = parsed
-        .into_iter()
-        .filter(|cfg| seen.insert(cfg.raw_uri.clone()))
-        .collect::<Vec<_>>();
+    let mut configs = Vec::new();
+    let selected = selected_raw_uri.trim();
+    for raw in &raw_uris {
+        match parse_uri(raw) {
+            Ok(config) if seen.insert(raw.trim()) => configs.push(config),
+            Ok(_) => {}
+            // Older versions could save these profiles after silently converting them to TCP.
+            Err(WispError::UnsupportedTransport) if mode != "manual" || raw.trim() != selected => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if configs.is_empty() {
+        return Err(WispError::UnsupportedTransport);
+    }
     let direct_domains = normalize_route_domains(direct_domains)?;
     let proxy_domains = normalize_route_domains(proxy_domains)?;
     serde_json::to_string(&singbox::smart_config_json(
         &configs,
-        Some(&selected_raw_uri),
+        Some(selected),
         &mode,
         &direct_domains,
         &proxy_domains,
