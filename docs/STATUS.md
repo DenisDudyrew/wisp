@@ -14,7 +14,7 @@ Windows и Android не входят в объём версии 1. Их полн
 
 ### Общее ядро
 
-- Rust-библиотека `wisp-core` с парсерами VLESS, VMess, Trojan, Shadowsocks, Hysteria2 и TUIC.
+- Rust-библиотека `wisp-core` с парсерами VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS4/4a/5, HTTP/HTTPS, WireGuard, AnyTLS и Naive HTTPS/QUIC.
 - Поддержка отдельных ссылок и подписок со списком URI в plain/Base64 формате.
 - Генерация конфигураций sing-box, включая TUN, доменные правила и `urltest`-группу.
 - Swift и Kotlin биндинги через UniFFI. Windows использует Rust CLI-обёртку.
@@ -41,11 +41,12 @@ Windows и Android не входят в объём версии 1. Их полн
 2. **Установка и обновление.** Новый PKG устанавливает root-owned приложение в `/Applications` и launchd daemon в `/Library/LaunchDaemons`; сценарии установки, обновления, отката и удаления ещё не проверены на чистой системе.
 3. **Полный macOS runtime-прогон.** Нужно проверить XPC, соединение, DNS и маршруты, разрыв/переключение, сон и пробуждение, остановку и чистое удаление.
 4. **Smart Engine.** Автовыбор выполняет `urltest` sing-box по HTTPS-задержке. Собственный скоринг, который объединяет историю, успешность, jitter и режим пользователя, пока не управляет автоматическим выбором sing-box. 2026-12-03: добавлен watchdog — раз в 10 с проверяет туннель end-to-end и при молчаливом сбое точки форсирует внеочередной urltest группы через Clash API (`/group/wisp-auto/delay`), не дожидаясь фонового интервала 30–60 с. Тост о фактической смене активной точки отключается настройкой «Уведомлять о смене активной точки».
-5. **Импорт.** Не поддерживаются YAML/Clash-подписки, WireGuard, SOCKS, AnyTLS и внутренний формат `v2rayn://`. Rust core ограничивает ссылку 64 КиБ, общий импорт 4 МиБ и список 512 профилями. Загрузка HTTPS-подписок проверяет все DNS-ответы, запрещает непубличные диапазоны, фиксирует соединение на проверенном IP и перепроверяет same-origin redirects. Policy покрыта локальными тестами; реальные refresh-сценарии ещё нужно проверить на чистом Mac.
+5. **Импорт.** Не поддерживаются YAML/Clash-подписки, WireGuard `.conf` и внутренний формат `v2rayn://`. WireGuard URI работает в ручном режиме и не входит в `urltest`. Rust core ограничивает ссылку 64 КиБ, общий импорт 4 МиБ и список 512 профилями. Загрузка HTTPS-подписок проверяет все DNS-ответы, запрещает непубличные диапазоны, фиксирует соединение на проверенном IP и перепроверяет same-origin redirects. Policy покрыта локальными тестами; реальные refresh-сценарии ещё нужно проверить на чистом Mac.
 6. **Публикация.** macOS workflow готовит ad-hoc PKG, checksum и исходные архивы. Тег `v1.*` запускает только сборку; для сборки принимается формат `v1.x.y`. GitHub Release создаётся лишь при отдельном ручном запуске workflow с `publish_release=true` на таком теге. Удалённый CI и установочный пакет ещё нужно проверить.
 
 ## Проверки, зафиксированные в проекте
 
+- 2026-12-03: 28 Rust-тестов, SubscriptionFetcher policy-тесты и проверки production-конфигов реальным `sing-box check` прошли для всех поддерживаемых протоколов и смешанной Smart Engine + WireGuard конфигурации. Локальный integration-тест Xray → sing-box подтвердил VLESS + TLS + `xtls-rprx-vision` (HTTP 204); реальная VLESS + REALITY + Vision точка также прошла live-тест через сгенерированный Wisp-конфиг (HTTP 204). Release arm64 (`CODE_SIGNING_ALLOWED=NO`) собран успешно. Живые серверы остальных новых протоколов этими проверками не охвачены.
 - Локально повторно прошли 22 Rust-теста (`cargo test --locked`) и Swift parsing.
 - 2026-12-02: локальный прогон релизного pipeline на этой машине (macOS, Xcode 27.2): 22 Rust-теста ✓, SubscriptionFetcher policy-тесты ✓, Release build arm64 ✓, ad-hoc подпись + `codesign --verify --deep --strict` ✓, тестовый `pkgbuild` с payload-проверкой ✓. Попутно исправлены четыре дефекта CI (setup-android@v3, путь sdkmanager, тег rust-toolchain, AppleDouble-проверка payload) и убран падающий шаг `go-licenses check/save`. Удалённая проверка — PR #10.
 - Успешно собран чистый macOS arm64 Release build после добавления DNS-pinned subscription fetcher; временный bundle прошёл ad-hoc подпись и `codesign --verify --deep --strict`. Это не установка PKG и не runtime-проверка туннеля.

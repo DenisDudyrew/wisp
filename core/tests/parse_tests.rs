@@ -38,6 +38,20 @@ fn vless_plain_tcp() {
 }
 
 #[test]
+fn vless_tls_vision_with_insecure_alias() {
+    let uri = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@example.com:443?security=tls&flow=xtls-rprx-vision&sni=example.com&fp=firefox&alpn=h2,http/1.1&type=tcp&allowInsecure=1#vision";
+    let cfg = parse_config(uri).expect("VLESS TLS Vision should parse");
+    let out: serde_json::Value = serde_json::from_str(&cfg.singbox_outbound).unwrap();
+    assert_eq!(out["type"], "vless");
+    assert_eq!(out["flow"], "xtls-rprx-vision");
+    assert_eq!(out["tls"]["enabled"], true);
+    assert_eq!(out["tls"]["insecure"], true);
+    assert_eq!(out["tls"]["server_name"], "example.com");
+    assert_eq!(out["tls"]["utls"]["fingerprint"], "firefox");
+    assert_eq!(out["tls"]["alpn"], serde_json::json!(["h2", "http/1.1"]));
+}
+
+#[test]
 fn vmess_ws_tls() {
     // vmess:// base64 of JSON
     let payload = base64_encode(
@@ -233,8 +247,123 @@ fn smart_config_rejects_oversized_payload_and_rule_sets() {
 }
 
 #[test]
-fn unsupported_scheme_fails() {
+fn socks_variants_and_authentication() {
+    let cfg = parse_config("socks5h://user:p%40ss@proxy.example.com:1080#socks").unwrap();
+    assert_eq!(cfg.protocol, "SOCKS");
+    let out: serde_json::Value = serde_json::from_str(&cfg.singbox_outbound).unwrap();
+    assert_eq!(out["type"], "socks");
+    assert_eq!(out["version"], "5");
+    assert_eq!(out["username"], "user");
+    assert_eq!(out["password"], "p@ss");
+
+    let legacy = base64_encode("legacy:secret");
+    let out: serde_json::Value = serde_json::from_str(
+        &parse_config(&format!("socks://{legacy}@proxy.example.com:1080"))
+            .unwrap()
+            .singbox_outbound,
+    )
+    .unwrap();
+    assert_eq!(out["username"], "legacy");
+    assert_eq!(out["password"], "secret");
+
+    let out: serde_json::Value = serde_json::from_str(
+        &parse_config("socks4a://proxy.example.com:1081")
+            .unwrap()
+            .singbox_outbound,
+    )
+    .unwrap();
+    assert_eq!(out["version"], "4a");
+    assert!(out.get("username").is_none());
+}
+
+#[test]
+fn http_https_and_anytls() {
+    let plain = parse_config("http://user:pass@proxy.example.com:8080#http").unwrap();
+    assert_eq!(plain.protocol, "HTTP");
+    let out: serde_json::Value = serde_json::from_str(&plain.singbox_outbound).unwrap();
+    assert_eq!(out["type"], "http");
+    assert_eq!(out["username"], "user");
+    assert!(out.get("tls").is_none());
+
+    let secure = parse_config(
+        "https://user:pass@proxy.example.com:443?sni=proxy.example.com&fp=chrome#https",
+    )
+    .unwrap();
+    let out: serde_json::Value = serde_json::from_str(&secure.singbox_outbound).unwrap();
+    assert_eq!(out["tls"]["enabled"], true);
+    assert_eq!(out["tls"]["server_name"], "proxy.example.com");
+    assert_eq!(out["tls"]["utls"]["fingerprint"], "chrome");
+
+    let anytls = parse_config(
+        "anytls://p%40ss@anytls.example.com:443?sni=anytls.example.com&insecure=1#anytls",
+    )
+    .unwrap();
+    assert_eq!(anytls.protocol, "AnyTLS");
+    let out: serde_json::Value = serde_json::from_str(&anytls.singbox_outbound).unwrap();
+    assert_eq!(out["type"], "anytls");
+    assert_eq!(out["password"], "p@ss");
+    assert_eq!(out["tls"]["insecure"], true);
+}
+
+#[test]
+fn naive_https_and_quic() {
+    let https = parse_config("naive+https://user:pass@naive.example.com:443#naive").unwrap();
+    assert_eq!(https.protocol, "Naive");
+    let out: serde_json::Value = serde_json::from_str(&https.singbox_outbound).unwrap();
+    assert_eq!(out["type"], "naive");
+    assert_eq!(out["username"], "user");
+    assert_eq!(out["tls"]["enabled"], true);
+    assert!(out.get("quic").is_none());
+
+    let quic = parse_config("naive+quic://user:pass@naive.example.com:443").unwrap();
+    let out: serde_json::Value = serde_json::from_str(&quic.singbox_outbound).unwrap();
+    assert_eq!(out["quic"], true);
+    assert!(parse_config("naive+https://naive.example.com:443").is_err());
+}
+
+#[test]
+fn wireguard_v2rayn_link_and_manual_config() {
+    let uri = "wireguard://YNXtAzepDqRv9H52osJVDQnznT5AM11eCK3ESpwSt04%3D@engage.cloudflareclient.com:2408?publickey=Z1XXLsKYkYxuiYjJIkRvtIKFepCYHTgON%2BGwPq7SOV4%3D&address=172.16.0.2%2F32%2C2606%3A4700%3A110%3A82ce%3Abdeb%3Ae72d%3A572a%3Ae280%2F128&allowedips=0.0.0.0%2F0%2C%3A%3A%2F0&mtu=1280&reserved=1%2C2%2C3&keepalive=25#WARP";
+    let cfg = parse_config(uri).unwrap();
+    assert_eq!(cfg.protocol, "WireGuard");
+    assert_eq!(cfg.server, "engage.cloudflareclient.com");
+    let endpoint: serde_json::Value = serde_json::from_str(&cfg.singbox_outbound).unwrap();
+    assert_eq!(endpoint["type"], "wireguard");
+    assert_eq!(endpoint["mtu"], 1280);
+    assert_eq!(endpoint["address"][0], "172.16.0.2/32");
+    assert_eq!(
+        endpoint["peers"][0]["public_key"],
+        "Z1XXLsKYkYxuiYjJIkRvtIKFepCYHTgON+GwPq7SOV4="
+    );
+    assert_eq!(
+        endpoint["peers"][0]["reserved"],
+        serde_json::json!([1, 2, 3])
+    );
+    assert_eq!(endpoint["peers"][0]["persistent_keepalive_interval"], 25);
+
+    let full: serde_json::Value =
+        serde_json::from_str(&singbox_full_config(uri, "utun9").unwrap()).unwrap();
+    assert_eq!(full["route"]["final"], cfg.id);
+    assert_eq!(full["endpoints"][0]["type"], "wireguard");
+    assert!(full["outbounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|out| out["type"] == "direct" || out["type"] == "block"));
+}
+
+#[test]
+fn wireguard_rejects_invalid_or_incomplete_links() {
     assert!(parse_config("wireguard://example.com:51820").is_err());
+    assert!(parse_config(
+        "wireguard://invalid@example.com:51820?publickey=invalid&address=10.0.0.2%2F32"
+    )
+    .is_err());
+}
+
+#[test]
+fn unsupported_scheme_fails() {
+    assert!(parse_config("unknown://example.com:51820").is_err());
 }
 
 #[test]

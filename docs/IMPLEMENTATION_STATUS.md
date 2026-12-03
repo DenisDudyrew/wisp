@@ -4,7 +4,7 @@
 
 ## Rust-ядро
 
-- Поддерживаемые ссылки: VLESS (включая Reality), VMess, Trojan, Shadowsocks, Hysteria2/Hy2 и TUIC.
+- Поддерживаемые ссылки: VLESS (включая Reality), VMess, Trojan, Shadowsocks, Hysteria2/Hy2, TUIC, SOCKS4/4a/5, HTTP/HTTPS, WireGuard, AnyTLS и Naive HTTPS/QUIC.
 - Поддерживаются списки share-URI в plain-тексте или Base64.
 - Генерируется конфигурация sing-box с TUN, DNS, правилами доменов, Clash API и автоматической `urltest`-группой.
 - Парсеры и сериализация используются через UniFFI в Swift и Kotlin; Windows вызывает ядро через CLI.

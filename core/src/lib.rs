@@ -39,7 +39,8 @@ fn to_info(cfg: &Config) -> Result<ConfigInfo, WispError> {
     })
 }
 
-/// Parse a single share link (vless:// vmess:// trojan:// ss:// hysteria2:// tuic://).
+/// Parse v2rayN/sing-box share links, including VLESS, VMess, Trojan,
+/// Shadowsocks, Hysteria2, TUIC, SOCKS, HTTP(S), WireGuard, AnyTLS and Naive.
 #[uniffi::export]
 pub fn parse_config(input: &str) -> Result<ConfigInfo, WispError> {
     let cfg = parse_uri(input)?;

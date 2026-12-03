@@ -18,6 +18,11 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
         "tls" | "reality" => {
             tls.enabled = true;
             tls.server_name = q.get("sni").cloned().filter(|s| !s.is_empty());
+            tls.insecure = q
+                .get("allowInsecure")
+                .or_else(|| q.get("allow_insecure"))
+                .or_else(|| q.get("insecure"))
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
             tls.utls_fingerprint = q.get("fp").cloned().filter(|s| !s.is_empty());
             tls.alpn = q
                 .get("alpn")

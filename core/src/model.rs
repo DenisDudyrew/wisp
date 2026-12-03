@@ -9,6 +9,11 @@ pub enum Protocol {
     Shadowsocks,
     Hysteria2,
     Tuic,
+    Socks,
+    Http,
+    WireGuard,
+    AnyTls,
+    Naive,
 }
 
 impl Protocol {
@@ -20,6 +25,11 @@ impl Protocol {
             Protocol::Shadowsocks => "Shadowsocks",
             Protocol::Hysteria2 => "Hysteria2",
             Protocol::Tuic => "TUIC",
+            Protocol::Socks => "SOCKS",
+            Protocol::Http => "HTTP",
+            Protocol::WireGuard => "WireGuard",
+            Protocol::AnyTls => "AnyTLS",
+            Protocol::Naive => "Naive",
         }
     }
 }
@@ -120,6 +130,46 @@ pub struct TuicConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SocksConfig {
+    pub version: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HttpConfig {
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub tls: TlsParams,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WireGuardConfig {
+    pub private_key: String,
+    pub public_key: String,
+    pub pre_shared_key: Option<String>,
+    pub local_address: Vec<String>,
+    pub allowed_ips: Vec<String>,
+    pub mtu: Option<u32>,
+    pub persistent_keepalive: Option<u16>,
+    pub reserved: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnyTlsConfig {
+    pub password: String,
+    pub tls: TlsParams,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NaiveConfig {
+    pub username: String,
+    pub password: String,
+    pub quic: bool,
+    pub tls: TlsParams,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "protocol", rename_all = "lowercase")]
 pub enum ConfigKind {
     Vless(VlessConfig),
@@ -128,6 +178,11 @@ pub enum ConfigKind {
     Shadowsocks(ShadowsocksConfig),
     Hysteria2(Hysteria2Config),
     Tuic(TuicConfig),
+    Socks(SocksConfig),
+    Http(HttpConfig),
+    WireGuard(WireGuardConfig),
+    AnyTls(AnyTlsConfig),
+    Naive(NaiveConfig),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +203,11 @@ impl Config {
             ConfigKind::Shadowsocks(_) => Protocol::Shadowsocks,
             ConfigKind::Hysteria2(_) => Protocol::Hysteria2,
             ConfigKind::Tuic(_) => Protocol::Tuic,
+            ConfigKind::Socks(_) => Protocol::Socks,
+            ConfigKind::Http(_) => Protocol::Http,
+            ConfigKind::WireGuard(_) => Protocol::WireGuard,
+            ConfigKind::AnyTls(_) => Protocol::AnyTls,
+            ConfigKind::Naive(_) => Protocol::Naive,
         }
     }
 
@@ -158,7 +218,10 @@ impl Config {
             ConfigKind::Trojan(c) => Some(&c.tls),
             ConfigKind::Hysteria2(c) => Some(&c.tls),
             ConfigKind::Tuic(c) => Some(&c.tls),
-            ConfigKind::Shadowsocks(_) => None,
+            ConfigKind::Http(c) => Some(&c.tls),
+            ConfigKind::AnyTls(c) => Some(&c.tls),
+            ConfigKind::Naive(c) => Some(&c.tls),
+            ConfigKind::Shadowsocks(_) | ConfigKind::Socks(_) | ConfigKind::WireGuard(_) => None,
         }
     }
 

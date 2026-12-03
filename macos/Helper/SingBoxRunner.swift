@@ -201,11 +201,23 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
               let outbounds = root["outbounds"] as? [[String: Any]], !outbounds.isEmpty else {
             throw HelperError.invalidConfig
         }
-        let allowedTypes: Set<String> = ["vless", "vmess", "shadowsocks", "trojan", "hysteria2", "tuic", "urltest", "direct", "block"]
+        let allowedTypes: Set<String> = [
+            "vless", "vmess", "shadowsocks", "trojan", "hysteria2", "tuic",
+            "socks", "http", "anytls", "naive", "urltest", "direct", "block"
+        ]
         var tags = Set<String>()
         for outbound in outbounds {
             guard let tag = outbound["tag"] as? String, !tag.isEmpty, tags.insert(tag).inserted,
                   let type = outbound["type"] as? String, allowedTypes.contains(type) else {
+                throw HelperError.invalidConfig
+            }
+        }
+        // WireGuard в sing-box 1.14 — endpoint. Разрешаем только его и только
+        // с уникальным тегом; route.final может ссылаться на такой endpoint.
+        let endpoints = root["endpoints"] as? [[String: Any]] ?? []
+        for endpoint in endpoints {
+            guard let tag = endpoint["tag"] as? String, !tag.isEmpty, tags.insert(tag).inserted,
+                  endpoint["type"] as? String == "wireguard" else {
                 throw HelperError.invalidConfig
             }
         }

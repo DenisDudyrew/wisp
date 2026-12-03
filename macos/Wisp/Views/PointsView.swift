@@ -261,7 +261,7 @@ struct PointsView: View {
                 .scrollContentBackground(.hidden)
                 .background(Lime.ink)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            Text("Поддерживаем: vless://, vmess://, trojan://, ss://, hysteria2://, tuic:// и подписки.")
+            Text("VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS, HTTP(S), WireGuard, AnyTLS и Naive. WireGuard выбирается вручную.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(Lime.textFaint)
             if let error = state.importError {
@@ -429,6 +429,11 @@ private struct ProtocolTile: View {
         case let s where s.contains("trojan"): return "TR"
         case let s where s.contains("hysteria") || s.contains("hy2"): return "H2"
         case let s where s.contains("tuic"): return "TU"
+        case let s where s.contains("wireguard"): return "WG"
+        case let s where s.contains("anytls"): return "AT"
+        case let s where s.contains("naive"): return "NA"
+        case let s where s.contains("socks"): return "SK"
+        case let s where s.contains("http"): return "HT"
         case let s where s.contains("ss"): return "SS"
         default: return String(label.prefix(2)).uppercased()
         }
