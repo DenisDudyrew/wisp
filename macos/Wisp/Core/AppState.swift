@@ -404,6 +404,13 @@ final class AppState: ObservableObject {
         reload()
     }
 
+    /// Подписка удаляется целиком, вместе со всеми своими точками.
+    func deleteSubscription(_ subscription: ConfigStore.StoredSubscription) {
+        ConfigStore.shared.deleteSubscription(id: subscription.id)
+        reload()
+        showToast("Подписка «\(subscription.name)» удалена")
+    }
+
     var selectedConfig: ConfigStore.StoredConfig? {
         configs.first { $0.id == selectedId }
     }
