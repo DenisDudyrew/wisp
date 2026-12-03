@@ -427,7 +427,8 @@ private struct PointRow: View {
                         Text(config.name)
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(Lime.text)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
                         Spacer(minLength: 0)
                         if hover, let onDelete {
                             Button(action: onDelete) {

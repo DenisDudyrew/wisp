@@ -9,11 +9,11 @@ struct ContentView: View {
     var body: some View {
         HStack(spacing: 0) {
             ConnectView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxHeight: .infinity)
+                .frame(width: 340)
             Divider().overlay(Lime.line)
             PointsView()
-                .frame(width: 380)
-                .frame(maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(
             ZStack {
