@@ -31,8 +31,13 @@ fi
 echo "==> go build sing-box CLI (darwin/arm64)"
 cd "$SRC"
 mkdir -p "$OUT"
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build \
-    -tags with_gvisor,with_quic,with_grpc,with_utls,with_clash_api \
+# Naive outbound на Apple-платформах использует Cronet и требует CGO/Xcode.
+# Явно сохраняем общий с приложением deployment target macOS 14.
+CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 \
+    CGO_CFLAGS="-mmacosx-version-min=14.0" \
+    CGO_LDFLAGS="-mmacosx-version-min=14.0" \
+    go build \
+    -tags with_gvisor,with_quic,with_grpc,with_utls,with_clash_api,with_naive_outbound,with_wireguard \
     -trimpath \
     -ldflags "-X github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION} -s -w -buildid=" \
     -o "$OUT/sing-box" \

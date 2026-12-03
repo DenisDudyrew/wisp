@@ -3,6 +3,9 @@ use serde_json::{json, Map, Value};
 
 /// Render a parsed Config as a sing-box outbound JSON object.
 pub fn outbound_json(cfg: &Config) -> Value {
+    if let ConfigKind::WireGuard(c) = &cfg.kind {
+        return wireguard_endpoint_json(cfg, c);
+    }
     let mut out = Map::new();
     out.insert("tag".into(), Value::String(cfg.id()));
     out.insert("server".into(), json!(cfg.server));
@@ -68,7 +71,78 @@ pub fn outbound_json(cfg: &Config) -> Value {
             }
             insert_tls(&mut out, &c.tls);
         }
+        ConfigKind::Socks(c) => {
+            out.insert("type".into(), json!("socks"));
+            out.insert("version".into(), json!(c.version));
+            if let Some(username) = &c.username {
+                out.insert("username".into(), json!(username));
+            }
+            if let Some(password) = &c.password {
+                out.insert("password".into(), json!(password));
+            }
+        }
+        ConfigKind::Http(c) => {
+            out.insert("type".into(), json!("http"));
+            if let Some(username) = &c.username {
+                out.insert("username".into(), json!(username));
+            }
+            if let Some(password) = &c.password {
+                out.insert("password".into(), json!(password));
+            }
+            insert_tls(&mut out, &c.tls);
+        }
+        ConfigKind::AnyTls(c) => {
+            out.insert("type".into(), json!("anytls"));
+            out.insert("password".into(), json!(c.password));
+            insert_tls(&mut out, &c.tls);
+        }
+        ConfigKind::Naive(c) => {
+            out.insert("type".into(), json!("naive"));
+            out.insert("username".into(), json!(c.username));
+            out.insert("password".into(), json!(c.password));
+            if c.quic {
+                out.insert("quic".into(), json!(true));
+            }
+            insert_tls(&mut out, &c.tls);
+        }
+        ConfigKind::WireGuard(_) => unreachable!("handled above"),
     }
+    Value::Object(out)
+}
+
+/// sing-box 1.14 exposes WireGuard as an endpoint rather than an outbound.
+pub fn endpoint_json(cfg: &Config) -> Option<Value> {
+    let ConfigKind::WireGuard(c) = &cfg.kind else {
+        return None;
+    };
+    Some(wireguard_endpoint_json(cfg, c))
+}
+
+fn wireguard_endpoint_json(cfg: &Config, c: &WireGuardConfig) -> Value {
+    let mut peer = Map::new();
+    peer.insert("address".into(), json!(cfg.server));
+    peer.insert("port".into(), json!(cfg.port));
+    peer.insert("public_key".into(), json!(c.public_key));
+    peer.insert("allowed_ips".into(), json!(c.allowed_ips));
+    if let Some(key) = &c.pre_shared_key {
+        peer.insert("pre_shared_key".into(), json!(key));
+    }
+    if let Some(keepalive) = c.persistent_keepalive {
+        peer.insert("persistent_keepalive_interval".into(), json!(keepalive));
+    }
+    if !c.reserved.is_empty() {
+        peer.insert("reserved".into(), json!(c.reserved));
+    }
+    let mut out = Map::new();
+    out.insert("type".into(), json!("wireguard"));
+    out.insert("tag".into(), json!(cfg.id()));
+    out.insert("system".into(), json!(false));
+    out.insert("address".into(), json!(c.local_address));
+    out.insert("private_key".into(), json!(c.private_key));
+    if let Some(mtu) = c.mtu {
+        out.insert("mtu".into(), json!(mtu));
+    }
+    out.insert("peers".into(), json!([Value::Object(peer)]));
     Value::Object(out)
 }
 
@@ -188,13 +262,20 @@ pub fn smart_config_json(
     proxy_domains: &[String],
     tun_name: &str,
 ) -> Value {
-    let proxy_outbounds: Vec<Value> = configs.iter().map(outbound_json).collect();
-    let proxy_tags: Vec<String> = configs.iter().map(Config::id).collect();
+    // WireGuard endpoints cannot join sing-box URL-test groups. They remain
+    // available in manual mode; automatic groups contain only real outbounds.
+    let proxy_configs: Vec<&Config> = configs
+        .iter()
+        .filter(|cfg| !matches!(cfg.kind, ConfigKind::WireGuard(_)))
+        .collect();
+    let proxy_outbounds: Vec<Value> = proxy_configs.iter().map(|cfg| outbound_json(cfg)).collect();
+    let proxy_tags: Vec<String> = proxy_configs.iter().map(|cfg| cfg.id()).collect();
+    let endpoints: Vec<Value> = configs.iter().filter_map(endpoint_json).collect();
     let chosen = configs
         .iter()
         .find(|cfg| Some(cfg.raw_uri.as_str()) == selected_raw_uri)
         .map(Config::id)
-        .unwrap_or_else(|| proxy_tags[0].clone());
+        .unwrap_or_else(|| configs[0].id());
     let automatic = mode != "manual" && proxy_tags.len() > 1;
     let final_tag = if automatic { "wisp-auto" } else { &chosen };
     let mut outbounds = proxy_outbounds;
@@ -238,7 +319,7 @@ pub fn smart_config_json(
         );
     }
 
-    json!({
+    let mut root = json!({
         // Avoid recording destination metadata and connection activity in root logs.
         "log": { "level": "warn", "timestamp": true },
         "dns": {
@@ -273,5 +354,9 @@ pub fn smart_config_json(
             "default_domain_resolver": { "server": "local", "strategy": "ipv4_only" },
             "rules": rules
         }
-    })
+    });
+    if !endpoints.is_empty() {
+        root["endpoints"] = Value::Array(endpoints);
+    }
+    root
 }

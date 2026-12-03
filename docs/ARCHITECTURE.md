@@ -28,7 +28,7 @@ Installer PKG → launchd → WispHelper (daemon, root)
 
 ### Rust-ядро
 
-`core/` содержит модели конфигураций, парсеры ссылок и подписок, генератор sing-box JSON и UniFFI API для Swift/Kotlin. Windows использует CLI-программу `windows/core-cli`, которая вызывает библиотеку ядра. Список поддерживаемых форматов ограничен стандартными URI для VLESS, VMess, Trojan, Shadowsocks, Hysteria2 и TUIC; YAML/Clash и внутренний формат v2rayN не разбираются.
+`core/` содержит модели конфигураций, парсеры ссылок и подписок, генератор sing-box JSON и UniFFI API для Swift/Kotlin. Windows использует CLI-программу `windows/core-cli`, которая вызывает библиотеку ядра. Поддерживаются стандартные URI для VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS4/4a/5, HTTP/HTTPS, WireGuard (формат v2rayN), AnyTLS и Naive HTTPS/QUIC; YAML/Clash и внутренний формат `v2rayn://` не разбираются. WireGuard генерируется как sing-box endpoint и доступен в ручном режиме, но не входит в `urltest`-группу.
 
 ### macOS-клиент
 

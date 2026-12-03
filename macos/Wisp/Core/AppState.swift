@@ -318,7 +318,12 @@ final class AppState: ObservableObject {
         if let url = URL(string: trimmed),
            url.scheme?.lowercased() == "https",
            url.host != nil {
-            return await addSubscription(url: trimmed)
+            // HTTPS-прокси с авторизацией — точка, а не подписка. Для ссылки
+            // без логина явный порт и #имя тоже однозначно обозначают точку.
+            let isProxy = url.user != nil || (url.port != nil && url.fragment != nil)
+            if !isProxy {
+                return await addSubscription(url: trimmed)
+            }
         }
 
         do {

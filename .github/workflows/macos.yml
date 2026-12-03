@@ -118,6 +118,9 @@ jobs:
       - name: Build sing-box CLI (${{ env.SINGBOX_VERSION }})
         run: scripts/build-singbox.sh
 
+      - name: Validate generated sing-box protocol configs
+        run: scripts/check-protocol-configs.sh
+
       - name: Prepare third-party notices and corresponding source
         run: |
           mkdir -p macos/Wisp/Resources/Licenses dist

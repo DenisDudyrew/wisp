@@ -1,10 +1,12 @@
 mod common;
 mod hysteria2;
+mod proxy;
 mod shadowsocks;
 mod trojan;
 mod tuic;
 mod vless;
 mod vmess;
+mod wireguard;
 
 pub(crate) use common::b64_decode_string as common_b64_decode_string;
 
@@ -29,6 +31,11 @@ pub fn parse_uri(uri: &str) -> Result<Config, WispError> {
         "ss" => shadowsocks::parse(trimmed),
         "hysteria2" | "hy2" => hysteria2::parse(trimmed),
         "tuic" => tuic::parse(trimmed),
+        "socks" | "socks4" | "socks4a" | "socks5" | "socks5h" => proxy::parse_socks(trimmed),
+        "http" | "https" => proxy::parse_http(trimmed),
+        "wireguard" | "wg" => wireguard::parse(trimmed),
+        "anytls" => proxy::parse_anytls(trimmed),
+        "naive+https" | "naive+quic" => proxy::parse_naive(trimmed),
         _ => Err(WispError::UnsupportedScheme(scheme)),
     }
 }
