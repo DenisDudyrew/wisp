@@ -123,6 +123,18 @@ enum SubscriptionFetcherSecurityTests {
             announce: nil, supportURL: "http://insecure.example"
         ) == nil, "meaningless or unsafe headers must yield nil")
 
+        let announceText = "ℹ️ Если перестал работать VPN или вы его обновили, то нажмите 🔄 для применения новых настроек."
+        let base64Announce = Data(announceText.utf8).base64EncodedString()
+        check(SubscriptionFetcher.parseProviderInfo(
+            userinfo: nil, title: nil, updateInterval: nil,
+            announce: "base64:\(base64Announce)", supportURL: nil
+        )?.announce == announceText, "base64 announce was not decoded")
+
+        check(SubscriptionFetcher.parseProviderInfo(
+            userinfo: nil, title: nil, updateInterval: nil,
+            announce: "base64:%%%not-base64%%%", supportURL: nil
+        )?.announce == "base64:%%%not-base64%%%", "invalid base64 announce must fall back to raw text")
+
         let longTitle = String(repeating: "x", count: 500)
         check(SubscriptionFetcher.parseProviderInfo(
             userinfo: nil, title: longTitle, updateInterval: nil,
