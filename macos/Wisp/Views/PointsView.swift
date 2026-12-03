@@ -8,6 +8,7 @@ struct PointsView: View {
     @State private var showRoutes = false
     @State private var importText = ""
     @State private var collapsedGroups: Set<String> = []
+    @State private var subscriptionPendingDeletion: ConfigStore.StoredSubscription?
 
     /// Точки группируются по подпискам (как в Happ): у каждой подписки своя
     /// карточка провайдера, вручную добавленные точки — отдельной группой.
@@ -70,6 +71,16 @@ struct PointsView: View {
         }
         .sheet(isPresented: $showRoutes) {
             routesSheet
+        }
+        .alert(item: $subscriptionPendingDeletion) { subscription in
+            Alert(
+                title: Text("Удалить подписку «\(subscription.name)»?"),
+                message: Text("Вместе с ней удалятся все её точки (\(subscription.configIds.count)). Добавить снова можно той же ссылкой."),
+                primaryButton: .destructive(Text("Удалить")) {
+                    state.deleteSubscription(subscription)
+                },
+                secondaryButton: .cancel(Text("Отмена"))
+            )
         }
     }
 
@@ -169,7 +180,8 @@ struct PointsView: View {
                                 collapsed: collapsedGroups.contains(group.id),
                                 refreshing: state.isRefreshingSubscriptions,
                                 onToggle: { toggleGroup(group.id) },
-                                onRefresh: { Task { await state.refreshSubscription(subscription) } }
+                                onRefresh: { Task { await state.refreshSubscription(subscription) } },
+                                onDelete: { subscriptionPendingDeletion = subscription }
                             )
                         } else {
                             manualGroupHeader(count: group.configs.count, id: group.id)
@@ -181,7 +193,9 @@ struct PointsView: View {
                                     ping: state.pings[cfg.id],
                                     isSelected: cfg.id == state.selectedId,
                                     onSelect: { state.selectedId = cfg.id },
-                                    onDelete: { state.delete(cfg) }
+                                    // Точки подписки по одному не удаляем:
+                                    // удаляется вся подписка из её карточки.
+                                    onDelete: group.subscription == nil ? { state.delete(cfg) } : nil
                                 )
                             }
                         }
@@ -350,7 +364,7 @@ private struct PointRow: View {
     let ping: Int?
     let isSelected: Bool
     let onSelect: () -> Void
-    let onDelete: () -> Void
+    let onDelete: (() -> Void)?
     @State private var hover = false
 
     var body: some View {
@@ -368,7 +382,7 @@ private struct PointRow: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                if hover {
+                if hover, let onDelete {
                     Button(action: onDelete) {
                         Image(systemName: "trash")
                             .font(.caption)
@@ -470,6 +484,7 @@ private struct SubscriptionProviderCard: View {
     let refreshing: Bool
     let onToggle: () -> Void
     let onRefresh: () -> Void
+    let onDelete: () -> Void
 
     private static let updatedFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -522,6 +537,13 @@ private struct SubscriptionProviderCard: View {
                 .foregroundStyle(Lime.chipText)
                 .disabled(refreshing)
                 .help("Обновить подписку")
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Lime.amb)
+                .help("Удалить подписку и все её точки")
             }
 
             HStack(spacing: 6) {

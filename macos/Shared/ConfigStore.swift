@@ -51,18 +51,21 @@ final class ConfigStore {
     private let directory: URL
     private let configsFile: URL
     private let subscriptionsFile: URL
-    private let tombstonesFile: URL
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         directory = appSupport.appendingPathComponent("Wisp", isDirectory: true)
         configsFile = directory.appendingPathComponent("configs.json")
         subscriptionsFile = directory.appendingPathComponent("subscriptions.json")
-        tombstonesFile = directory.appendingPathComponent("subscription-tombstones.json")
         try? FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
+        )
+        // Tombstones точечных удалений больше не используются: подписка
+        // удаляется целиком. Старое состояние просто убираем с диска.
+        try? FileManager.default.removeItem(
+            at: directory.appendingPathComponent("subscription-tombstones.json")
         )
         hardenStoragePermissions()
     }
@@ -96,7 +99,7 @@ final class ConfigStore {
 
     private var storageIsPrivate: Bool {
         guard isOwnedPrivateDirectory(directory.path) else { return false }
-        return [configsFile, subscriptionsFile, tombstonesFile].allSatisfy { url in
+        return [configsFile, subscriptionsFile].allSatisfy { url in
             var info = stat()
             let result = lstat(url.path, &info)
             if result != 0 && errno == ENOENT { return true }
@@ -109,7 +112,7 @@ final class ConfigStore {
     private func hardenStoragePermissions() {
         guard isOwnedPrivateDirectory(directory.path, requirePrivateMode: false) else { return }
         _ = chmod(directory.path, 0o700)
-        for url in [configsFile, subscriptionsFile, tombstonesFile] {
+        for url in [configsFile, subscriptionsFile] {
             var info = stat()
             guard lstat(url.path, &info) == 0,
                   info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFREG else { continue }
@@ -150,44 +153,28 @@ final class ConfigStore {
         return saveFile(dict, to: configsFile)
     }
 
-    /// Стабильный ключ точки для tombstones: id конфига из подписки — хэш rawUri,
-    /// а провайдер может менять rawUri между обновлениями (параметры/фрагмент),
-    /// поэтому запоминаем точку по протоколу и адресу, которые идентифицируют сервер.
-    private func tombstoneKey(protocolLabel: String, server: String, port: UInt16) -> String {
-        "\(protocolLabel.lowercased())://\(server.lowercased()):\(port)"
-    }
-
+    /// Удаление одиночной точки — только для добавленных вручную.
+    /// Точки подписки по отдельности не удаляются: подписка — источник
+    /// истины о своём составе, поэтому её удаляют целиком (deleteSubscription).
     func delete(id: String) {
         lock.lock()
         defer { lock.unlock() }
         var dict = loadConfigDict()
-        // Конфиг из подписки: запоминаем удаление, иначе ближайший refresh
-        // подписки вернёт его обратно (подписка — источник истины о составе).
-        if let config = dict[id], let subscriptionId = config.subscriptionId {
-            var tombstones = loadTombstones()
-            var list = tombstones[subscriptionId, default: []]
-            let key = tombstoneKey(protocolLabel: config.protocolLabel, server: config.server, port: config.port)
-            if !list.contains(key) {
-                list.append(key)
-                tombstones[subscriptionId] = list
-                saveFile(tombstones, to: tombstonesFile)
-            }
-        }
         dict.removeValue(forKey: id)
         saveFile(dict, to: configsFile)
     }
 
-    /// Сбрасывает запомненные удаления подписки (например, при её повторном добавлении).
-    func resetTombstones(for subscriptionId: String) {
+    /// Удаляет подписку и все её точки. Повторное добавление той же ссылки
+    /// начинается с чистого листа: никаких запомненных удалений не остаётся.
+    func deleteSubscription(id: String) {
         lock.lock()
         defer { lock.unlock() }
-        var tombstones = loadTombstones()
-        tombstones.removeValue(forKey: subscriptionId)
-        saveFile(tombstones, to: tombstonesFile)
-    }
-
-    private func loadTombstones() -> [String: [String]] {
-        loadFile([String: [String]].self, from: tombstonesFile)
+        var subscriptions = loadSubscriptionDict()
+        subscriptions.removeValue(forKey: id)
+        saveFile(subscriptions, to: subscriptionsFile)
+        var configs = loadConfigDict()
+        configs = configs.filter { $0.value.subscriptionId != id }
+        saveFile(configs, to: configsFile)
     }
 
     func rawUri(for id: String) -> String? {
@@ -295,14 +282,9 @@ final class ConfigStore {
         guard parsed.count <= Self.maxSubscriptionConfigs else { throw SubscriptionError.tooManyConfigs }
 
         let id = subscriptionID(for: value)
-        let tombstoned = Set(loadTombstones()[id, default: []])
-        let stored = parsed.compactMap { info -> StoredConfig? in
-            let configId = "sub-\(id)-\(info.id)"
-            // Пользователь удалил эту точку вручную — не возвращаем её из подписки.
-            let tombKey = tombstoneKey(protocolLabel: info.protocol, server: info.server, port: info.port)
-            guard !tombstoned.contains(configId), !tombstoned.contains(tombKey) else { return nil }
-            return StoredConfig(
-                id: configId,
+        let stored = parsed.map { info in
+            StoredConfig(
+                id: "sub-\(id)-\(info.id)",
                 name: info.name,
                 protocolLabel: info.protocol,
                 server: info.server,
