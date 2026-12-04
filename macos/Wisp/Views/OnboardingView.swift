@@ -2,13 +2,14 @@ import SwiftUI
 
 /// Short three-step introduction shown the first time Wisp opens.
 struct OnboardingView: View {
+    let narrow: Bool
     let onFinish: () -> Void
     @State private var page = 0
 
     private let slides: [(String, String, String)] = [
-        ("bolt.fill", "Одна кнопка. Всё.", "Никаких «туннелей», «прокси» и «протоколов». Тапнул — и ты в сети."),
-        ("dot.radiowaves.left.and.right", "Wisp выбирает за тебя", "Мы в реальном времени меряем все точки и подключаем к самой быстрой и живой."),
-        ("arrow.triangle.2.circlepath", "Упало? Не заметил.", "Если сервер отвалился, Wisp переключит тебя на лету. Сессия не рвётся."),
+        ("bolt.fill", "Добавьте первую точку", "Импортируйте ссылку на сервер или подписку и нажмите «Подключить VPN»."),
+        ("dot.radiowaves.left.and.right", "Четыре режима выбора", "Выберите точку вручную или доверьте выбор Wisp. В автоматических режимах Wisp проверяет задержку доступных точек."),
+        ("arrow.triangle.2.circlepath", "Восстановление связи", "В автоматическом режиме Wisp попробует найти рабочую точку при сбое. Текущие соединения могут прерваться."),
     ]
 
     private var last: Bool { page == slides.count - 1 }
@@ -28,7 +29,7 @@ struct OnboardingView: View {
                 Image(systemName: slides[page].0)
                     .font(.system(size: 40, weight: .regular))
                     .foregroundStyle(Lime.acid)
-                    .frame(width: 96, height: 96)
+                    .frame(width: narrow ? 76 : 96, height: narrow ? 76 : 96)
                     .background(
                         Color(hex: 0x242D1B),
                         in: RoundedRectangle(cornerRadius: 28, style: .continuous)
@@ -38,10 +39,10 @@ struct OnboardingView: View {
                             .strokeBorder(Color(hex: 0x536B32), lineWidth: 1)
                     )
                     .shadow(color: Lime.acid.opacity(0.12), radius: 25)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, narrow ? 14 : 24)
 
                 Text(slides[page].1)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: narrow ? 20 : 24, weight: .bold))
                     .foregroundStyle(Lime.text)
                     .multilineTextAlignment(.center)
                     .padding(.bottom, 10)
@@ -79,7 +80,7 @@ struct OnboardingView: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(last ? "Погнали" : "Дальше")
+                        Text(last ? "Начать" : "Дальше")
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .bold))
                     }
@@ -92,8 +93,8 @@ struct OnboardingView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(24)
-        .frame(width: 460, height: 380)
+        .padding(narrow ? 14 : 24)
+        .frame(width: narrow ? 228 : 460, height: 380)
         .background(Lime.ink)
     }
 }

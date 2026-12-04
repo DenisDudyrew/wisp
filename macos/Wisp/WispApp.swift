@@ -9,10 +9,10 @@ struct WispApp: App {
         WindowGroup("Wisp", id: "main") {
             ContentView()
                 .environmentObject(state)
-                .frame(minWidth: 720, minHeight: 480)
+                .frame(minWidth: 230, minHeight: 480)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 820, height: 540)
+        .defaultSize(width: 540, height: 620)
 
         MenuBarExtra {
             MenuBarView()
@@ -48,13 +48,13 @@ struct MenuBarView: View {
                 Spacer()
                 statusText
             }
-            if let cfg = state.activeConfig ?? state.selectedConfig {
+            if let cfg = state.vpn.state.canDisconnect ? state.activeConfig : state.selectedConfig {
                 Text(cfg.name)
                     .font(.subheadline)
                     .foregroundStyle(Lime.textMuted)
                     .lineLimit(1)
             }
-            Button(action: { Task { await state.vpn.toggle() } }) {
+            Button(action: { Task { await state.toggleConnection() } }) {
                 Text(buttonTitle)
                     .font(.system(.body, weight: .bold))
                     .frame(maxWidth: .infinity)
@@ -62,7 +62,12 @@ struct MenuBarView: View {
             .buttonStyle(.borderedProminent)
             .tint(Lime.acid)
             .controlSize(.large)
-            .disabled(state.vpn.state == .connecting || state.vpn.state == .disconnecting)
+            .disabled(!state.canToggleConnection)
+            if state.configs.isEmpty && !state.vpn.state.canDisconnect {
+                Text("Добавьте точку в Wisp для подключения")
+                    .font(.caption)
+                    .foregroundStyle(Lime.textMuted)
+            }
             Button("Открыть Wisp") {
                 NSApp.activate(ignoringOtherApps: true)
                 openWindow(id: "main")
@@ -83,7 +88,7 @@ struct MenuBarView: View {
     private var statusText: some View {
         let (text, color): (String, Color) = switch state.vpn.state {
         case .on: ("Подключено", Lime.acid)
-        case .connecting: ("Думаю…", Lime.amb)
+        case .connecting: ("Подключение…", Lime.amb)
         case .verifying: ("Проверяю трафик…", Lime.amb)
         case .degraded: ("Сбой VPN", Lime.amb)
         case .disconnecting: ("Отключаю…", Lime.amb)

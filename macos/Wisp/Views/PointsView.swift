@@ -24,15 +24,20 @@ private enum PointSortOrder: String, CaseIterable {
     }
 }
 
-/// Правая колонка: точки (конфиги) с выбором, импортом, удалением.
 struct PointsView: View {
     @EnvironmentObject var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SharedConfig.DefaultsKey.pointSortOrder) private var sortOrder = PointSortOrder.name
     @State private var showImport = false
     @State private var showRoutes = false
     @State private var importText = ""
     @State private var collapsedGroups: Set<String> = []
     @State private var subscriptionPendingDeletion: ConfigStore.StoredSubscription?
+    @State private var showCompactConnection = false
+
+    let narrow: Bool
+
+    private enum ScrollSpace { case points }
 
     /// Точки группируются по подпискам (как в Happ): у каждой подписки своя
     /// карточка провайдера, вручную добавленные точки — отдельной группой.
@@ -73,14 +78,29 @@ struct PointsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            ConnectView(layout: .compact, showsAction: showCompactConnection, narrow: narrow)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showCompactConnection)
+                .background(Lime.ink)
             Divider().overlay(Lime.line)
-            modePicker
-            if state.configs.isEmpty {
-                emptyState
-            } else {
-                list
+            ScrollView {
+                VStack(spacing: 0) {
+                    ConnectView(layout: .expanded, showsAction: !showCompactConnection, narrow: narrow)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showCompactConnection)
+                        .onGeometryChange(for: Bool.self) { geometry in
+                            geometry.frame(in: .named(ScrollSpace.points)).minY <= -42
+                        } action: { isScrolled in
+                            showCompactConnection = isScrolled
+                        }
+                    header
+                    if state.configs.isEmpty {
+                        emptyState
+                    } else {
+                        modePicker
+                        list
+                    }
+                }
             }
+            .coordinateSpace(name: ScrollSpace.points)
             if let message = state.importError ?? state.importWarning {
                 Text(message)
                     .font(.caption)
@@ -123,17 +143,26 @@ struct PointsView: View {
                 }
                 .pickerStyle(.inline)
             } label: {
-                Label(sortOrder.title, systemImage: "arrow.up.arrow.down")
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down")
+                    if !narrow { Text(sortOrder.title) }
+                }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Lime.textMuted)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
             .disabled(state.configs.isEmpty)
+            .accessibilityLabel("Сортировка точек")
+            .help(sortOrder.title)
             Menu {
                 Button("Из буфера обмена") { state.importFromClipboard() }
+                    .disabled(state.isRefreshingSubscriptions)
                 Button("Вставить вручную…") { showImport = true }
                 Button("Маршруты доменов…") { showRoutes = true }
+                if narrow, !state.configs.isEmpty, state.smartMode != .manual {
+                    Toggle("Уведомлять о смене активной точки", isOn: $state.failoverNotifications)
+                }
                 if !state.subscriptions.isEmpty {
                     Button("Обновить подписки") {
                         Task { await state.refreshSubscriptions() }
@@ -154,20 +183,32 @@ struct PointsView: View {
             .frame(width: 44, height: 32)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, narrow ? 6 : 12)
     }
 
     private var modePicker: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ModeSegmented(selection: Binding(
-                get: { state.smartMode },
-                set: { state.smartMode = $0 }
-            ))
-            Text(modeHint)
-                .font(.system(size: 11.5))
-                .foregroundStyle(Lime.textFaint)
-                .padding(.horizontal, 4)
-            if state.smartMode != .manual {
+            if narrow {
+                Picker("Режим", selection: $state.smartMode) {
+                    ForEach(AppState.SmartMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .help(modeHint)
+            } else {
+                ModeSegmented(selection: $state.smartMode)
+                Text(modeHint)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Lime.textFaint)
+                    .padding(.horizontal, 4)
+            }
+            if state.connectionSettingsApplyOnReconnect {
+                Text("Выбор точки и режима применится при следующем подключении.")
+                    .font(.caption)
+                    .foregroundStyle(Lime.textMuted)
+                    .padding(.horizontal, 4)
+            }
+            if !narrow, state.smartMode != .manual {
                 Toggle("Уведомлять о смене активной точки", isOn: Binding(
                     get: { state.failoverNotifications },
                     set: { state.failoverNotifications = $0 }
@@ -180,7 +221,6 @@ struct PointsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .disabled(state.configs.isEmpty)
     }
 
     private var modeHint: String {
@@ -194,57 +234,57 @@ struct PointsView: View {
 
     private var emptyState: some View {
         VStack(spacing: 10) {
-            Spacer()
             Image(systemName: "antenna.radiowaves.left.and.right.slash")
                 .font(.system(size: 28))
                 .foregroundStyle(Lime.textFaint)
-            Text("Пока пусто")
+            Text("Нет точек")
                 .font(.callout.weight(.semibold))
-            Text("Кинь ссылку vless:// или подписку —\nразберём сами")
+            Text("Добавьте ссылку на точку или подписку")
                 .font(.caption)
                 .foregroundStyle(Lime.textFaint)
                 .multilineTextAlignment(.center)
-            Spacer()
         }
         .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
     }
 
     private var list: some View {
-        ScrollView {
-            LazyVStack(spacing: 14) {
-                ForEach(pointGroups) { group in
-                    VStack(spacing: 8) {
-                        if let subscription = group.subscription {
-                            SubscriptionProviderCard(
-                                subscription: subscription,
-                                pointsCount: group.configs.count,
-                                collapsed: collapsedGroups.contains(group.id),
-                                refreshing: state.isRefreshingSubscriptions,
-                                onToggle: { toggleGroup(group.id) },
-                                onRefresh: { Task { await state.refreshSubscription(subscription) } },
-                                onDelete: { subscriptionPendingDeletion = subscription }
+        LazyVStack(spacing: 14) {
+            ForEach(pointGroups) { group in
+                VStack(spacing: 8) {
+                    if let subscription = group.subscription {
+                        SubscriptionProviderCard(
+                            subscription: subscription,
+                            pointsCount: group.configs.count,
+                            collapsed: collapsedGroups.contains(group.id),
+                            refreshing: state.isRefreshingSubscriptions,
+                            narrow: narrow,
+                            onToggle: { toggleGroup(group.id) },
+                            onRefresh: { Task { await state.refreshSubscription(subscription) } },
+                            onDelete: { subscriptionPendingDeletion = subscription }
+                        )
+                    } else {
+                        manualGroupHeader(count: group.configs.count, id: group.id)
+                    }
+                    if !collapsedGroups.contains(group.id) {
+                        ForEach(group.configs) { cfg in
+                            PointRow(
+                                config: cfg,
+                                ping: state.pings[cfg.id],
+                                isSelected: cfg.id == state.selectedId,
+                                isActive: cfg.outboundTag == state.stats.activeTag,
+                                narrow: narrow,
+                                onSelect: { state.selectedId = cfg.id },
+                                // Точки подписки по одному не удаляем:
+                                // удаляется вся подписка из её карточки.
+                                onDelete: group.subscription == nil ? { state.delete(cfg) } : nil
                             )
-                        } else {
-                            manualGroupHeader(count: group.configs.count, id: group.id)
-                        }
-                        if !collapsedGroups.contains(group.id) {
-                            ForEach(group.configs) { cfg in
-                                PointRow(
-                                    config: cfg,
-                                    ping: state.pings[cfg.id],
-                                    isSelected: cfg.id == state.selectedId,
-                                    onSelect: { state.selectedId = cfg.id },
-                                    // Точки подписки по одному не удаляем:
-                                    // удаляется вся подписка из её карточки.
-                                    onDelete: group.subscription == nil ? { state.delete(cfg) } : nil
-                                )
-                            }
                         }
                     }
                 }
             }
-            .padding(12)
         }
+        .padding(12)
     }
 
     private func manualGroupHeader(count: Int, id: String) -> some View {
@@ -272,7 +312,7 @@ struct PointsView: View {
             HStack(spacing: 6) {
                 Image(systemName: "plus")
                     .font(.system(size: 13, weight: .bold))
-                Text("Добавить конфиг / подписку")
+                Text(narrow ? "Добавить точку" : "Добавить точку или подписку")
                     .font(.system(size: 13, weight: .bold))
             }
             .foregroundStyle(Lime.acidDim)
@@ -286,6 +326,7 @@ struct PointsView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Добавить точку или подписку")
         .padding(12)
     }
 
@@ -311,10 +352,11 @@ struct PointsView: View {
                     .foregroundStyle(Color(hex: 0xF0B2A9))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
+            let actions = narrow ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 8)) : AnyLayout(HStackLayout())
+            actions {
                 Button("Отмена", role: .cancel) { showImport = false }
                     .keyboardShortcut(.cancelAction)
-                Spacer()
+                if !narrow { Spacer() }
                 Button("Импортировать") {
                     Task {
                         if await state.importText(importText) {
@@ -331,9 +373,10 @@ struct PointsView: View {
                     ProgressView().controlSize(.small)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(20)
-        .frame(width: 420)
+        .padding(narrow ? 14 : 20)
+        .frame(width: narrow ? 228 : 420)
         .background(Lime.panel)
     }
 
@@ -364,8 +407,8 @@ struct PointsView: View {
                     .tint(Lime.acid)
             }
         }
-        .padding(20)
-        .frame(width: 420)
+        .padding(narrow ? 14 : 20)
+        .frame(width: narrow ? 228 : 420)
         .background(Lime.panel)
     }
 }
@@ -392,6 +435,7 @@ private struct ModeSegmented: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .padding(3)
@@ -404,6 +448,8 @@ private struct PointRow: View {
     let config: ConfigStore.StoredConfig
     let ping: Int?
     let isSelected: Bool
+    let isActive: Bool
+    let narrow: Bool
     let onSelect: () -> Void
     let onDelete: (() -> Void)?
     @State private var hover = false
@@ -438,11 +484,13 @@ private struct PointRow: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        Text(ping.map { "\($0) мс" } ?? "—")
-                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Lime.pingColor(ping))
-                            .fixedSize()
-                        PingBars(ping: ping)
+                        if !narrow {
+                            Text(ping.map { "\($0) мс" } ?? "—")
+                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Lime.pingColor(ping))
+                                .fixedSize()
+                            PingBars(ping: ping)
+                        }
                         if isSelected {
                             Circle()
                                 .fill(Lime.acid)
@@ -460,6 +508,16 @@ private struct PointRow: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Lime.textMuted)
                     .help(details)
+                    if narrow, let ping {
+                        Text("\(ping) мс")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Lime.pingColor(ping))
+                    }
+                    if isActive {
+                        Label("Активная точка", systemImage: "circle.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Lime.acid)
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -474,6 +532,7 @@ private struct PointRow: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { hover = $0 }
     }
 }
@@ -548,6 +607,7 @@ private struct SubscriptionProviderCard: View {
     let pointsCount: Int
     let collapsed: Bool
     let refreshing: Bool
+    let narrow: Bool
     let onToggle: () -> Void
     let onRefresh: () -> Void
     let onDelete: () -> Void
@@ -568,6 +628,10 @@ private struct SubscriptionProviderCard: View {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
     }
 
+    private var metadataLayout: AnyLayout {
+        narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -578,6 +642,7 @@ private struct SubscriptionProviderCard: View {
                         Text(subscription.name)
                             .font(.system(size: 13, weight: .bold))
                             .lineLimit(1)
+                            .help(subscription.name)
                         Text("\(pointsCount)")
                             .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(Lime.textFaint)
@@ -612,21 +677,23 @@ private struct SubscriptionProviderCard: View {
                 .help("Удалить подписку и все её точки")
             }
 
-            HStack(spacing: 6) {
+            metadataLayout {
                 if let updatedAt = subscription.updatedAt {
                     Text("Обновлено: \(Self.updatedFormatter.string(from: updatedAt))")
                 }
                 if let hours = subscription.updateIntervalHours {
-                    Text("· Автообновление: \(hours) ч")
+                    Text(narrow ? "Автообновление: \(hours) ч" : "· Автообновление: \(hours) ч")
                 }
             }
             .font(.system(size: 11))
             .foregroundStyle(Lime.textFaint)
 
             if let used = subscription.usedBytes {
-                HStack(spacing: 8) {
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 11))
+                metadataLayout {
+                    if !narrow {
+                        Image(systemName: "info.circle")
+                            .font(.system(size: 11))
+                    }
                     if let total = subscription.totalBytes, total > 0 {
                         ProgressView(value: Double(used), total: Double(total))
                             .tint(Lime.acid)
@@ -635,7 +702,7 @@ private struct SubscriptionProviderCard: View {
                         // total = 0 у панелей означает «безлимит».
                         Text("\(Self.formatBytes(used)) / ∞")
                     }
-                    Spacer()
+                    if !narrow { Spacer() }
                     if let expiresAt = subscription.expiresAt {
                         Text("Истекает: \(Self.expiryFormatter.string(from: expiresAt))")
                             .foregroundStyle(expiresAt < Date() ? Color(hex: 0xF0B2A9) : Lime.textMuted)

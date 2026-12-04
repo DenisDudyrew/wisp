@@ -20,9 +20,8 @@ enum Lime {
     static let toastBorder = Color(hex: 0x627E47)
     static let segmentBg = Color(hex: 0x151812)
 
-    /// Заливка активной главной кнопки (design-prototype ConnectButton, состояние on).
-    static let acidGradient = LinearGradient(
-        colors: [Color(hex: 0xE0FFA2), Color(hex: 0xD4F58A), Color(hex: 0xA9CF5E)],
+    static let connectGradient = LinearGradient(
+        colors: [Color(hex: 0xE0FFA2), Lime.acid, Color(hex: 0xA9CF5E)],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )

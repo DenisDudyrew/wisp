@@ -48,16 +48,18 @@ final class ConfigStore {
         }
     }
 
-    static let shared = ConfigStore()
+    static let shared = ConfigStore(
+        directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Wisp", isDirectory: true)
+    )
 
     private let lock = NSLock()
     private let directory: URL
     private let configsFile: URL
     private let subscriptionsFile: URL
 
-    private init() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        directory = appSupport.appendingPathComponent("Wisp", isDirectory: true)
+    init(directory: URL) {
+        self.directory = directory
         configsFile = directory.appendingPathComponent("configs.json")
         subscriptionsFile = directory.appendingPathComponent("subscriptions.json")
         try? FileManager.default.createDirectory(
@@ -182,15 +184,18 @@ final class ConfigStore {
 
     /// Удаляет подписку и все её точки. Повторное добавление той же ссылки
     /// начинается с чистого листа: никаких запомненных удалений не остаётся.
-    func deleteSubscription(id: String) {
+    func deleteSubscription(id: String) throws {
         lock.lock()
         defer { lock.unlock() }
         var subscriptions = loadSubscriptionDict()
+        let previousSubscriptions = subscriptions
         subscriptions.removeValue(forKey: id)
-        saveFile(subscriptions, to: subscriptionsFile)
-        var configs = loadConfigDict()
-        configs = configs.filter { $0.value.subscriptionId != id }
-        saveFile(configs, to: configsFile)
+        guard saveFile(subscriptions, to: subscriptionsFile) else { throw SubscriptionError.storage }
+        let configs = loadConfigDict().filter { $0.value.subscriptionId != id }
+        guard saveFile(configs, to: configsFile) else {
+            _ = saveFile(previousSubscriptions, to: subscriptionsFile)
+            throw SubscriptionError.storage
+        }
     }
 
     func rawUri(for id: String) -> String? {
@@ -207,7 +212,7 @@ final class ConfigStore {
 
     // MARK: - Import
 
-    func importUri(_ raw: String) throws -> (configs: [StoredConfig], warning: String?) {
+    func importUri(_ raw: String) throws -> (configs: [StoredConfig], addedCount: Int, warning: String?) {
         guard raw.utf8.count <= Self.maxSubscriptionBytes else {
             throw SubscriptionError.payloadTooLarge
         }
@@ -240,6 +245,7 @@ final class ConfigStore {
         lock.lock()
         defer { lock.unlock() }
         var dict = loadConfigDict()
+        let previousCount = dict.count
         for config in configs {
             dict[config.id] = config
         }
@@ -247,7 +253,7 @@ final class ConfigStore {
         guard saveFile(dict, to: configsFile) else {
             throw SubscriptionError.storage
         }
-        return (configs, warning)
+        return (configs, dict.count - previousCount, warning)
     }
 
     // MARK: - Subscriptions
@@ -260,7 +266,11 @@ final class ConfigStore {
     }
 
     /// Fetches a subscription, persists its nodes, then removes nodes no longer in the feed.
-    func refreshSubscription(url rawURL: String) async throws -> StoredSubscription {
+    func refreshSubscription(
+        url rawURL: String,
+        existingOnly: Bool = false,
+        fetch: (URL) async throws -> SubscriptionFetcher.Result = SubscriptionFetcher.fetch
+    ) async throws -> StoredSubscription {
         guard rawURL.utf8.count <= Self.maxSubscriptionURLBytes else {
             throw SubscriptionError.invalidURL
         }
@@ -275,7 +285,7 @@ final class ConfigStore {
 
         let fetched: SubscriptionFetcher.Result
         do {
-            fetched = try await SubscriptionFetcher.fetch(url)
+            fetched = try await fetch(url)
         } catch SubscriptionFetcher.FetchError.tooLarge {
             throw SubscriptionError.tooLarge
         } catch SubscriptionFetcher.FetchError.invalidURL {
@@ -319,6 +329,7 @@ final class ConfigStore {
 
         return try lock.withLock {
             let previous = loadSubscriptionDict()[id]
+            if existingOnly, previous == nil { throw CancellationError() }
 
             var configDict = loadConfigDict()
             let originalConfigDict = configDict
@@ -431,9 +442,9 @@ final class ConfigStore {
             case .invalidURL: "Нужна HTTPS-ссылка на подписку"
             case .badResponse: "Сервер подписки вернул ошибку"
             case .invalidEncoding: "Ответ подписки не в UTF-8"
-            case .noUsableProfiles(let warning): warning ?? "В подписке не нашлось поддерживаемых точек"
+            case .noUsableProfiles(let warning): warning ?? "Не найдено поддерживаемых точек. Проверьте ссылку или список."
             case .unsupportedTransport: "Wisp не поддерживает транспорт этой точки"
-            case .storage: "Не удалось сохранить подписку на диск"
+            case .storage: "Не удалось сохранить изменения на диск"
             case .tooLarge: "Ответ подписки больше 4 МБ"
             case .tooManyConfigs: "В подписке больше 512 конфигураций"
             case .payloadTooLarge: "Профили вместе превышают лимит 4 МБ"

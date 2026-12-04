@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Живые метрики из Clash API sing-box, запущенного privileged helper'ом
@@ -20,6 +21,12 @@ final class ClashMonitor: ObservableObject {
         }
     }
 
+    struct TunnelHealth {
+        let healthy: Bool
+        let automatic: Bool
+        let searching: Bool
+    }
+
     @Published private(set) var downMbps: Double?
     @Published private(set) var upMbps: Double?
     @Published private(set) var activeDelayMs: Int?
@@ -27,17 +34,19 @@ final class ClashMonitor: ObservableObject {
     /// Может отличаться от выбранного в UI: группу переключает сам sing-box.
     @Published private(set) var activeTag: String?
 
-    private let base = "127.0.0.1:19090"
+    private let base: String
     private var webSocketTask: URLSessionWebSocketTask?
     private var pollTask: Task<Void, Never>?
     private var running = false
     private var secret: String?
 
-    private lazy var session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.connectionProxyDictionary = [:]
-        return URLSession(configuration: config)
-    }()
+    private let session: URLSession
+
+    init(port: Int = 19090, sessionConfiguration: URLSessionConfiguration = .ephemeral) {
+        base = "127.0.0.1:\(port)"
+        sessionConfiguration.connectionProxyDictionary = [:]
+        session = URLSession(configuration: sessionConfiguration)
+    }
 
     func start(secret: String?) {
         guard !running else { return }
@@ -62,10 +71,79 @@ final class ClashMonitor: ObservableObject {
 
     // MARK: - Проверка активного маршрута
 
+    func verifyTunnel(
+        probeSystemTraffic: () async -> Bool,
+        onOutboundFailure: (String) -> Void,
+        onSearching: () -> Void
+    ) async -> TunnelHealth? {
+        guard let secret else { return nil }
+        func isCurrent() -> Bool { !Task.isCancelled && self.secret == secret }
+
+        var probe = await probeTunnel(probeSystemTraffic)
+        guard isCurrent() else { return nil }
+        if !probe.healthy {
+            if !probe.outboundHealthy, let route = probe.route {
+                onOutboundFailure(route.tag)
+            }
+            if probe.outboundHealthy || probe.route?.hasAutomaticGroup != true {
+                // Give a transient system or manual-route failure one retry.
+                try? await Task.sleep(for: .seconds(2))
+                guard isCurrent() else { return nil }
+                probe = await probeTunnel(probeSystemTraffic)
+                guard isCurrent() else { return nil }
+            }
+            if !probe.outboundHealthy, let failed = probe.route, failed.hasAutomaticGroup {
+                onSearching()
+                let selected = await activeRoute()
+                guard isCurrent() else { return nil }
+                if let selected, selected.tag != failed.tag {
+                    // The single-outbound check already promoted a cached backup.
+                    probe = await probeTunnel(probeSystemTraffic)
+                    guard isCurrent() else { return nil }
+                }
+                if !probe.outboundHealthy {
+                    let failedTag = probe.route?.tag ?? failed.tag
+                    // Keep the successful samples even if some points are still timing out.
+                    await forceGroupRecheck(timeoutMs: 6_000)
+                    guard isCurrent() else { return nil }
+                    let selected = await activeRoute()
+                    guard isCurrent() else { return nil }
+                    if let selected, selected.tag != failedTag {
+                        probe = await probeTunnel(probeSystemTraffic)
+                        guard isCurrent() else { return nil }
+                    }
+                    if !probe.outboundHealthy {
+                        // Larger groups may need more than one batch of probes.
+                        await forceGroupRecheck(timeoutMs: 35_000)
+                        guard isCurrent() else { return nil }
+                        probe = await probeTunnel(probeSystemTraffic)
+                        guard isCurrent() else { return nil }
+                    }
+                }
+            }
+        }
+        let automatic = probe.route?.hasAutomaticGroup == true
+        return TunnelHealth(healthy: probe.healthy, automatic: automatic, searching: automatic && !probe.outboundHealthy)
+    }
+
+    private func probeTunnel(_ probeSystemTraffic: () async -> Bool) async
+        -> (route: ActiveRoute?, outboundHealthy: Bool, healthy: Bool) {
+        async let systemTrafficWorks = probeSystemTraffic()
+        let outbound = await checkActiveOutbound()
+        // Leaving scope cancels the concurrent system probe when the outbound is down.
+        guard outbound.healthy else { return (outbound.route, false, false) }
+        return (outbound.route, true, await systemTrafficWorks)
+    }
+
+    private func activeRoute() async -> ActiveRoute? {
+        guard let proxies = await fetchProxies() else { return nil }
+        return ActiveRoute(proxies: proxies)
+    }
+
     /// Проверяем конкретную точку: Clash API обновляет её историю и выбор
     /// группы после пробы. Системный запрос может идти по правилу direct.
-    func checkActiveOutbound() async -> (route: ActiveRoute?, healthy: Bool) {
-        guard let secret, let proxies = await fetchProxies(), let route = ActiveRoute(proxies: proxies),
+    private func checkActiveOutbound() async -> (route: ActiveRoute?, healthy: Bool) {
+        guard let secret, let route = await activeRoute(),
               let url = URL(string: "http://\(base)/proxies/\(route.tag)/delay?timeout=5000") else {
             return (nil, false)
         }
@@ -81,11 +159,11 @@ final class ClashMonitor: ObservableObject {
         }
     }
 
-    func forceGroupRecheck() async {
+    private func forceGroupRecheck(timeoutMs: Int) async {
         guard let secret,
-              let url = URL(string: "http://\(base)/group/wisp-auto/delay?timeout=35000") else { return }
+              let url = URL(string: "http://\(base)/group/wisp-auto/delay?timeout=\(timeoutMs)") else { return }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 40
+        request.timeoutInterval = TimeInterval(timeoutMs) / 1_000 + 5
         request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
         _ = try? await session.data(for: request)
     }

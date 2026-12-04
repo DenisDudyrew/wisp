@@ -1,230 +1,243 @@
 import SwiftUI
 
-/// Левая колонка: одна огромная кнопка + статус (design-prototype MacApp).
 struct ConnectView: View {
     @EnvironmentObject var state: AppState
-    @State private var glow = false
-    @State private var spin = false
-    @State private var stepIdx = 0
-    @State private var uptimeNow = Date()
+
+    enum Layout { case expanded, compact }
+
+    let layout: Layout
+    let showsAction: Bool
+    let narrow: Bool
 
     private var vpnState: VPNManager.State { state.vpn.state }
+    private var isConnected: Bool { vpnState == .on }
+    private var isBusy: Bool { vpnState == .connecting || vpnState == .disconnecting }
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            connectButton
-            statusLine
-                .frame(height: 22)
-            statsGrid
-            Spacer()
-        }
-        .padding(32)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                glow = true
-            }
-            withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
-                spin = true
-            }
-        }
-        .onReceive(Timer.publish(every: 0.9, on: .main, in: .common).autoconnect()) { _ in
-            guard vpnState == .connecting else { return }
-            stepIdx = (stepIdx + 1) % max(connectSteps.count, 1)
-        }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { now in
-            guard vpnState == .on else { return }
-            uptimeNow = now
+        switch layout {
+        case .expanded: expanded
+        case .compact: compact
         }
     }
 
-    // MARK: - Кнопка
+    private var expanded: some View {
+        VStack(spacing: 10) {
+            roundButton
+            VStack(spacing: 4) {
+                statusLabel
+                    .font(.subheadline.weight(.semibold))
+                if let point = vpnState.canDisconnect ? state.activeConfig : state.selectedConfig {
+                    Text(point.name)
+                        .font(.caption)
+                        .foregroundStyle(Lime.textMuted)
+                        .lineLimit(1)
+                        .help(point.name)
+                }
+            }
+            if isConnected, let startedAt = state.vpn.connectedAt {
+                TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                    let statisticsLayout = narrow
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                        : AnyLayout(HStackLayout(spacing: 14))
+                    statisticsLayout {
+                        stat("Приём", value: rate(state.stats.downMbps), icon: "arrow.down")
+                        stat("Отправка", value: rate(state.stats.upMbps), icon: "arrow.up")
+                        stat("В сети", value: uptime(from: startedAt, to: context.date), icon: "timer")
+                    }
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Lime.textMuted)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, narrow ? 12 : 16)
+        .frame(maxWidth: .infinity)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 18)
+            shape
+                .fill(Lime.ink)
+                .overlay {
+                    shape.fill(RadialGradient(
+                        colors: [Lime.acid.opacity(isConnected ? 0.19 : 0.09), .clear],
+                        center: .init(x: 0.5, y: 0.37),
+                        startRadius: 10,
+                        endRadius: 145
+                    ))
+                }
+                .overlay { shape.strokeBorder(Lime.line) }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+    }
 
-    private var connectButton: some View {
-        let on = vpnState == .on
-        let connecting = vpnState == .connecting || vpnState == .verifying
-        let busy = vpnState == .connecting || vpnState == .disconnecting
-        return Button {
-            Task { await state.vpn.toggle() }
-        } label: {
+    private var roundButton: some View {
+        Button(action: toggle) {
             ZStack {
-                // свечение
                 Circle()
-                    .fill(Lime.acid.opacity(on ? 0.35 : connecting ? 0.28 : 0.12))
-                    .blur(radius: 34)
-                    .frame(width: 260, height: 260)
-                    .scaleEffect(glow ? 1.05 : 0.95)
-                // кольца сканирования
-                if connecting {
-                    ScanRing(delay: 0)
-                    ScanRing(delay: 0.7)
-                }
-                // тело
-                Circle()
-                    .fill(on ? AnyShapeStyle(Lime.acidGradient) : AnyShapeStyle(Lime.acid.opacity(0.07)))
-                    .overlay(
-                        Circle().stroke(
-                            on ? Color.white.opacity(0.45) : Lime.acid.opacity(0.35),
-                            lineWidth: 1
-                        )
-                    )
-                    .shadow(color: Lime.acid.opacity(on ? 0.35 : 0), radius: 30)
-                    .frame(width: 188, height: 188)
-                // вращающийся дуговой бордер
-                if connecting {
-                    Circle()
-                        .stroke(
-                            AngularGradient(
-                                colors: [.clear, .clear, Lime.acid, .clear],
-                                center: .center
-                            ),
-                            lineWidth: 3
-                        )
-                        .rotationEffect(.degrees(spin ? 360 : 0))
-                        .frame(width: 176, height: 176)
-                }
-                if busy {
+                    .fill(isConnected ? AnyShapeStyle(Lime.connectGradient) : AnyShapeStyle(Lime.chipBg))
+                    .overlay { Circle().strokeBorder(Lime.acid.opacity(isConnected ? 0.4 : 0.27)) }
+                    .shadow(color: Lime.acid.opacity(isConnected ? 0.22 : 0.08), radius: 16)
+                if isBusy {
                     ProgressView()
-                        .progressViewStyle(.circular)
+                        .controlSize(.small)
                         .tint(Lime.acid)
-                        .scaleEffect(2.4)
-                        .transition(.opacity.combined(with: .scale(scale: 0.6)))
                 } else {
                     Image(systemName: "power")
-                        .font(.system(size: 56, weight: .semibold))
-                        .foregroundStyle(on ? Lime.acidDeep : Lime.acid)
-                        .shadow(color: on ? .clear : Lime.acid.opacity(0.45), radius: 12)
-                        .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                        .font(.system(size: 32, weight: .medium))
+                        .foregroundStyle(isConnected ? Lime.acidDeep : Lime.acid)
                 }
             }
-            .frame(width: 260, height: 260)
+            .frame(width: narrow ? 76 : 92, height: narrow ? 76 : 92)
             .contentShape(Circle())
-            .animation(.easeInOut(duration: 0.25), value: busy)
         }
-        .buttonStyle(.plain)
-        .disabled(busy)
-        .accessibilityLabel(vpnState.canDisconnect ? "Отключить VPN" : "Подключить VPN")
+        .buttonStyle(PowerButtonStyle())
+        .disabled(!state.canToggleConnection || !showsAction)
+        .accessibilityLabel(actionTitle)
+        .accessibilityHidden(!showsAction)
+        .allowsHitTesting(showsAction)
+        .help(actionTitle)
+        .opacity(showsAction ? 1 : 0)
     }
 
-    private struct ScanRing: View {
-        let delay: Double
-        @State private var animate = false
-
-        var body: some View {
-            Circle()
-                .stroke(Lime.acid.opacity(0.5), lineWidth: 1)
-                .frame(width: 188, height: 188)
-                .scaleEffect(animate ? 1.4 : 1)
-                .opacity(animate ? 0 : 0.7)
-                .onAppear {
-                    withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false).delay(delay)) {
-                        animate = true
+    private var compact: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Wisp")
+                    .font(.title3.bold())
+                Group {
+                    if narrow {
+                        Text(statusTitle)
+                            .foregroundStyle(statusColor)
+                    } else {
+                        statusLabel
                     }
                 }
-        }
-    }
-
-    // MARK: - Панель статов
-
-    private func fmtMbps(_ value: Double?) -> String {
-        String(format: "%.1f", value ?? 0)
-    }
-
-    private func fmtUptime(_ interval: TimeInterval) -> String {
-        let s = max(0, Int(interval))
-        return String(format: "%02d:%02d", s / 60, s % 60)
-    }
-
-    private var statsGrid: some View {
-        let on = vpnState == .on
-        let uptime = state.vpn.connectedAt.map { uptimeNow.timeIntervalSince($0) } ?? 0
-        return HStack(spacing: 8) {
-            statCell(icon: "arrow.down", value: fmtMbps(state.stats.downMbps), caption: "Мбит/с")
-            statCell(icon: "arrow.up", value: fmtMbps(state.stats.upMbps), caption: "Мбит/с")
-            statCell(icon: "timer", value: fmtUptime(uptime), caption: "в сети")
-        }
-        .frame(maxWidth: .infinity)
-        .opacity(on ? 1 : 0)
-        .offset(y: on ? 0 : 8)
-        .allowsHitTesting(on)
-        .animation(.easeOut(duration: 0.3), value: on)
-    }
-
-    private func statCell(icon: String, value: String, caption: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 13))
-                .foregroundStyle(Lime.acid.opacity(0.8))
-            Text(value)
-                .font(.system(size: 15, weight: .bold).monospacedDigit())
-                .foregroundStyle(Lime.text)
-            Text(caption)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Lime.textFaint)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(Lime.panel)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Lime.line, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-    }
-
-    // MARK: - Статус
-
-    private var connectSteps: [String] {
-        var steps = ["Сканирую точки…"]
-        steps += state.configs.prefix(4).map { cfg in
-            if let ms = state.pings[cfg.id] {
-                return "\(cfg.name) — \(ms) мс ✓"
+                .font(.caption)
+                .lineLimit(1)
+                .help(statusTitle)
+                .opacity(showsAction ? 1 : 0)
+                .accessibilityHidden(!showsAction)
+                Spacer(minLength: 0)
+                Button(action: toggle) {
+                    Group {
+                        if narrow {
+                            Image(systemName: "power")
+                        } else {
+                            Label(actionTitle, systemImage: "power")
+                        }
+                    }
+                    .font(.system(.body, weight: .semibold))
+                    .padding(.horizontal, 3)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(vpnState.canDisconnect ? Lime.chipBg : Lime.acid)
+                .foregroundStyle(vpnState.canDisconnect ? Lime.text : Lime.acidDeep)
+                .controlSize(.regular)
+                .disabled(!state.canToggleConnection || !showsAction)
+                .allowsHitTesting(showsAction)
+                .accessibilityHidden(!showsAction)
+                .accessibilityLabel(actionTitle)
+                .help(actionTitle)
+                .opacity(showsAction ? 1 : 0)
             }
-            return "\(cfg.name)…"
+            .frame(height: 32)
+
+            if case .error(let message) = vpnState {
+                connectionMessageArea(message, color: Color(hex: 0xF0B2A9))
+            } else if case .degraded(let message) = vpnState {
+                connectionMessageArea(message, color: Lime.amb)
+            }
         }
-        steps.append("Выбираю лучшую ✨")
-        return steps
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+
+    private var statusLabel: some View {
+        Label(statusTitle, systemImage: isConnected ? "circle.fill" : "circle")
+            .foregroundStyle(statusColor)
+    }
+
+    private func toggle() {
+        Task { await state.toggleConnection() }
     }
 
     @ViewBuilder
-    private var statusLine: some View {
-        switch vpnState {
-        case .connecting:
-            Text(connectSteps[min(stepIdx, connectSteps.count - 1)])
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(Lime.acid.opacity(0.9))
-                .id(stepIdx)
-                .transition(.opacity)
-                .animation(.easeInOut(duration: 0.25), value: stepIdx)
-        case .on:
-            if let cfg = state.activeConfig {
-                let delay = state.stats.activeDelayMs ?? state.pings[cfg.id]
-                let ping = delay.map { " · \($0) мс" } ?? ""
-                Text("\(cfg.name)\(ping) · ты в сети ✨")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(Lime.text)
-            } else {
-                Text("Подключено")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(Lime.acid)
+    private func connectionMessageArea(_ message: String, color: Color) -> some View {
+        if narrow {
+            ViewThatFits(in: .vertical) {
+                connectionMessage(message, color: color)
+                ScrollView { connectionMessage(message, color: color) }
             }
-        case .verifying:
-            Text("Проверяю трафик через VPN…")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(Lime.acid)
-        case .disconnecting:
-            Text("Отключаю…")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(Lime.textMuted)
-        case .off:
-            Text("Тапни — и ты в сети")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(Lime.textFaint)
-        case .degraded(let message), .error(let message):
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(Color(hex: 0xF0B2A9))
-                .multilineTextAlignment(.center)
+            .frame(maxHeight: 105)
+        } else {
+            connectionMessage(message, color: color)
         }
+    }
+
+    private func connectionMessage(_ message: String, color: Color) -> some View {
+        Text(message)
+            .font(.callout)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Lime.panel, in: RoundedRectangle(cornerRadius: 10))
+            .textSelection(.enabled)
+    }
+
+    private var statusTitle: String {
+        switch vpnState {
+        case .off:
+            state.configs.isEmpty ? "Добавьте точку для подключения" : "Не подключено"
+        case .connecting: "Подключение…"
+        case .verifying: "Проверка трафика…"
+        case .on: "Подключено"
+        case .degraded: "Сбой VPN"
+        case .disconnecting: "Отключение…"
+        case .error: narrow ? "Ошибка VPN" : "Ошибка подключения"
+        }
+    }
+
+    private var statusColor: Color {
+        switch vpnState {
+        case .on: Lime.acid
+        case .connecting, .verifying, .degraded, .disconnecting: Lime.amb
+        case .off: Lime.textMuted
+        case .error: Color(hex: 0xF0B2A9)
+        }
+    }
+
+    private var actionTitle: String {
+        switch vpnState {
+        case .connecting: "Подключение…"
+        case .disconnecting: "Отключение…"
+        default: vpnState.canDisconnect ? "Отключить VPN" : "Подключить VPN"
+        }
+    }
+
+    private func stat(_ label: String, value: String, icon: String) -> some View {
+        Label(value, systemImage: icon)
+            .accessibilityLabel(label)
+            .accessibilityValue(value)
+            .help(label)
+    }
+
+    private func rate(_ value: Double?) -> String {
+        value.map { "\($0.formatted(.number.precision(.fractionLength(1)))) Мбит/с" } ?? "— Мбит/с"
+    }
+
+    private func uptime(from start: Date, to end: Date) -> String {
+        let seconds = max(0, Int(end.timeIntervalSince(start)))
+        return String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+}
+
+private struct PowerButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled ? (configuration.isPressed ? 0.77 : 1) : 0.48)
     }
 }

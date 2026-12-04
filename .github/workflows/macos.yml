@@ -109,6 +109,14 @@ jobs:
       - name: Build wisp-core (Rust → staticlib + Swift bindings)
         run: scripts/build-core.sh
 
+      - name: Test profile imports and subscription deletion
+        run: |
+          swiftc -I macos/Frameworks -L macos/Frameworks -lwisp_core -lresolv \
+            macos/Generated/wisp_core.swift macos/Shared/ConfigStore.swift \
+            macos/Shared/SubscriptionFetcher.swift macos/Tests/ConfigStoreImportTests.swift \
+            -o "$RUNNER_TEMP/ConfigStoreImportTests"
+          "$RUNNER_TEMP/ConfigStoreImportTests"
+
       - name: Test sing-box process lifecycle
         run: |
           swiftc -I macos/Frameworks -L macos/Frameworks -lwisp_core -lresolv \
@@ -122,6 +130,12 @@ jobs:
           swiftc macos/Wisp/Core/VPNManager.swift macos/Tests/VPNManagerStateTests.swift \
             -o "$RUNNER_TEMP/VPNManagerStateTests"
           "$RUNNER_TEMP/VPNManagerStateTests"
+
+      - name: Test automatic failover
+        run: |
+          swiftc macos/Wisp/Core/ClashMonitor.swift macos/Tests/ClashMonitorFailoverTests.swift \
+            -o "$RUNNER_TEMP/ClashMonitorFailoverTests"
+          "$RUNNER_TEMP/ClashMonitorFailoverTests"
 
       - name: Generate Rust dependency notices
         run: |

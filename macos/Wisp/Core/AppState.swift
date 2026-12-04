@@ -56,10 +56,10 @@ final class AppState: ObservableObject {
             ? true : SharedConfig.sharedDefaults.bool(forKey: SharedConfig.DefaultsKey.failoverNotifications)
         directDomainsText = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.directDomains) ?? ""
         proxyDomainsText = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? ""
-        reload()
         selectedId = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId)
-        refreshPings()
+        reload()
         vpn.$state
+            .dropFirst()
             .filter { $0 == .off }
             .sink { [weak self] _ in Task { self?.refreshPings() } }
             .store(in: &cancellables)
@@ -82,7 +82,7 @@ final class AppState: ObservableObject {
         stats.$activeTag
             .sink { [weak self] tag in
                 guard let self else { return }
-                guard self.vpn.state == .on, self.smartMode != .manual, let tag else { return }
+                guard self.vpn.state == .on, let tag else { return }
                 defer { self.lastActiveTag = tag }
                 guard let previous = self.lastActiveTag, previous != tag else { return }
                 guard self.failoverNotifications else { return }
@@ -158,7 +158,7 @@ final class AppState: ObservableObject {
     }
 
     private func chooseBestHistoricalPoint() {
-        guard smartMode != .manual else { return }
+        guard vpn.state == .off, smartMode != .manual else { return }
         let best = configs.max { left, right in
             (QualityHistoryStore.shared.score(for: left.id) ?? -Double.infinity)
                 < (QualityHistoryStore.shared.score(for: right.id) ?? -Double.infinity)
@@ -187,43 +187,28 @@ final class AppState: ObservableObject {
             try? await Task.sleep(for: .seconds(1))
             while !Task.isCancelled {
                 guard let self, self.monitoredToken == token else { return }
-                let healthy = await self.checkTunnelHealth(token: token)
-                // Запрос к группе может завершиться сразу, если sing-box уже перебирает точки.
-                try? await Task.sleep(for: .seconds(healthy ? 20 : 5))
+                guard let health = await self.checkTunnelHealth(token: token) else { return }
+                let interval = health.healthy ? (health.automatic ? 10 : 20) : 5
+                try? await Task.sleep(for: .seconds(interval))
             }
         }
     }
 
-    private func checkTunnelHealth(token: String) async -> Bool {
-        var probe = await probeTunnel()
-        guard !Task.isCancelled, monitoredToken == token else { return false }
-        if !probe.healthy {
-            // Проверка отдельной точки уже может переключить группу sing-box.
-            if !probe.outboundHealthy, let tag = probe.route?.tag,
-               let failed = configs.first(where: { $0.outboundTag == tag }) {
-                QualityHistoryStore.shared.record([(id: failed.id, latencyMs: nil)])
-            }
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, monitoredToken == token else { return false }
-            probe = await probeTunnel()
-            guard !Task.isCancelled, monitoredToken == token else { return false }
-            if !probe.healthy, probe.route?.hasAutomaticGroup == true {
+    private func checkTunnelHealth(token: String) async -> ClashMonitor.TunnelHealth? {
+        let health = await stats.verifyTunnel(
+            probeSystemTraffic: Self.probeSystemTraffic,
+            onOutboundFailure: { tag in
+                if let failed = self.configs.first(where: { $0.outboundTag == tag }) {
+                    QualityHistoryStore.shared.record([(id: failed.id, latencyMs: nil)])
+                }
+            },
+            onSearching: {
                 vpn.reportHealth(false, for: token, searchingForPoint: true)
-                await stats.forceGroupRecheck()
-                guard !Task.isCancelled, monitoredToken == token else { return false }
-                probe = await probeTunnel()
             }
-        }
-        guard !Task.isCancelled, monitoredToken == token else { return false }
-        vpn.reportHealth(probe.healthy, for: token, searchingForPoint: probe.route?.hasAutomaticGroup == true)
-        return probe.healthy
-    }
-
-    private func probeTunnel() async -> (route: ClashMonitor.ActiveRoute?, outboundHealthy: Bool, healthy: Bool) {
-        async let outboundCheck = stats.checkActiveOutbound()
-        async let systemTrafficWorks = Self.probeSystemTraffic()
-        let (outbound, systemTraffic) = await (outboundCheck, systemTrafficWorks)
-        return (outbound.route, outbound.healthy, outbound.healthy && systemTraffic)
+        )
+        guard let health, !Task.isCancelled, monitoredToken == token else { return nil }
+        vpn.reportHealth(health.healthy, for: token, searchingForPoint: health.searching)
+        return health
     }
 
     private static func probeSystemTraffic() async -> Bool {
@@ -268,7 +253,7 @@ final class AppState: ObservableObject {
         }
 
         do {
-            let (configs, warning) = try ConfigStore.shared.importUri(trimmed)
+            let (configs, addedCount, warning) = try ConfigStore.shared.importUri(trimmed)
             reload()
             let loadedIDs = Set(self.configs.map(\.id))
             let importedIDs = Set(configs.map(\.id))
@@ -278,7 +263,7 @@ final class AppState: ObservableObject {
             }
             importError = nil
             importWarning = warning
-            showToast("Добавлено точек: \(configs.count) ✨")
+            showToast(addedCount > 0 ? "Добавлено точек: \(addedCount)" : "Эти точки уже в списке")
             return true
         } catch {
             importError = error.localizedDescription
@@ -288,11 +273,13 @@ final class AppState: ObservableObject {
 
     @discardableResult
     func addSubscription(url: String) async -> Bool {
+        guard !isRefreshingSubscriptions else { return false }
+        let isUpdate = subscriptions.contains { $0.url == url }
         importWarning = nil
         isRefreshingSubscriptions = true
         defer { isRefreshingSubscriptions = false }
         do {
-            let subscription = try await ConfigStore.shared.refreshSubscription(url: url)
+            let subscription = try await ConfigStore.shared.refreshSubscription(url: url, existingOnly: isUpdate)
             reload()
             let count = subscription.configIds.count
             guard count > 0 else {
@@ -305,8 +292,10 @@ final class AppState: ObservableObject {
                 return false
             }
             importError = nil
-            showToast("Добавлено точек: \(count) ✨")
+            showToast(isUpdate ? "Подписка обновлена · точек: \(count)" : "Добавлено точек: \(count)")
             return true
+        } catch is CancellationError {
+            return false
         } catch {
             importError = error.localizedDescription
             return false
@@ -319,12 +308,14 @@ final class AppState: ObservableObject {
         isRefreshingSubscriptions = true
         defer { isRefreshingSubscriptions = false }
         do {
-            _ = try await ConfigStore.shared.refreshSubscription(url: subscription.url)
+            _ = try await ConfigStore.shared.refreshSubscription(url: subscription.url, existingOnly: true)
             reload()
             importError = nil
             showToast("Подписка «\(subscription.name)» обновлена")
         } catch {
-            importError = error.localizedDescription
+            if subscriptions.contains(where: { $0.id == subscription.id }) {
+                importError = error.localizedDescription
+            }
         }
     }
 
@@ -337,10 +328,13 @@ final class AppState: ObservableObject {
         defer { isRefreshingSubscriptions = false }
         var failures: [String] = []
         for source in sources {
+            guard subscriptions.contains(where: { $0.id == source.id }) else { continue }
             do {
-                _ = try await ConfigStore.shared.refreshSubscription(url: source.url)
+                _ = try await ConfigStore.shared.refreshSubscription(url: source.url, existingOnly: true)
             } catch {
-                failures.append("\(source.name): \(error.localizedDescription)")
+                if subscriptions.contains(where: { $0.id == source.id }) {
+                    failures.append("\(source.name): \(error.localizedDescription)")
+                }
             }
         }
         reload()
@@ -354,9 +348,30 @@ final class AppState: ObservableObject {
 
     /// Подписка удаляется целиком, вместе со всеми своими точками.
     func deleteSubscription(_ subscription: ConfigStore.StoredSubscription) {
-        ConfigStore.shared.deleteSubscription(id: subscription.id)
-        reload()
-        showToast("Подписка «\(subscription.name)» удалена")
+        do {
+            try ConfigStore.shared.deleteSubscription(id: subscription.id)
+            reload()
+            showToast("Подписка «\(subscription.name)» удалена")
+        } catch {
+            importError = error.localizedDescription
+        }
+    }
+
+    var canToggleConnection: Bool {
+        switch vpn.state {
+        case .connecting, .disconnecting: false
+        case .off, .error: selectedConfig != nil
+        case .verifying, .on, .degraded: true
+        }
+    }
+
+    var connectionSettingsApplyOnReconnect: Bool {
+        vpn.state.canDisconnect || vpn.state == .connecting || vpn.state == .disconnecting
+    }
+
+    func toggleConnection() async {
+        guard canToggleConnection else { return }
+        await vpn.toggle()
     }
 
     var selectedConfig: ConfigStore.StoredConfig? {
