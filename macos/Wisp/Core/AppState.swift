@@ -29,8 +29,9 @@ final class AppState: ObservableObject {
     @Published var importError: String?
     @Published private(set) var importWarning: String?
     @Published private(set) var toastMessage: String?
-    @Published private(set) var pings: [String: Int] = [:]
     @Published private(set) var isRefreshingSubscriptions = false
+    @Published private(set) var isMeasuringPings = false
+    @Published private(set) var isApplyingConnectionSettings = false
     @Published var smartMode: SmartMode {
         didSet { SharedConfig.sharedDefaults.set(smartMode.rawValue, forKey: SharedConfig.DefaultsKey.smartMode) }
     }
@@ -47,10 +48,14 @@ final class AppState: ObservableObject {
     }
 
     let vpn = VPNManager.shared
-    let stats = ClashMonitor()
+    let stats: ClashMonitor
+    let engine: SmartEngine
     private var cancellables = Set<AnyCancellable>()
 
     init() {
+        let stats = ClashMonitor()
+        self.stats = stats
+        engine = SmartEngine(stats: stats, history: .shared, networkKey: QualityHistoryStore.networkKey)
         smartMode = SmartMode(rawValue: SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "") ?? .auto
         failoverNotifications = SharedConfig.sharedDefaults.object(forKey: SharedConfig.DefaultsKey.failoverNotifications) == nil
             ? true : SharedConfig.sharedDefaults.bool(forKey: SharedConfig.DefaultsKey.failoverNotifications)
@@ -58,37 +63,17 @@ final class AppState: ObservableObject {
         proxyDomainsText = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? ""
         selectedId = SharedConfig.sharedDefaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId)
         reload()
-        vpn.$state
-            .dropFirst()
-            .filter { $0 == .off }
-            .sink { [weak self] _ in Task { self?.refreshPings() } }
-            .store(in: &cancellables)
         // Пробрасываем изменения состояния VPN и статистики наружу: SwiftUI
         // перерисовывает ConnectView только по objectWillChange AppState, а без
         // этого тап по кнопке не обновлял UI до следующего внешнего события.
         vpn.$state
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
-        stats.objectWillChange
+        stats.objectWillChange.merge(with: engine.objectWillChange)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
         vpn.$state
             .sink { [weak self] state in self?.updateMonitoring(for: state) }
-            .store(in: &cancellables)
-        // Уведомляем только о фактической смене активной точки (поле `now`
-        // группы): и когда sing-box переключился сам после ошибки дозвона,
-        // и когда группу перепроверил наш watchdog. Первое значение после
-        // подключения — базовая точка, о нём не сообщаем.
-        stats.$activeTag
-            .sink { [weak self] tag in
-                guard let self else { return }
-                guard self.vpn.state == .on, let tag else { return }
-                defer { self.lastActiveTag = tag }
-                guard let previous = self.lastActiveTag, previous != tag else { return }
-                guard self.failoverNotifications else { return }
-                let name = self.configs.first { $0.outboundTag == tag }?.name ?? "другую точку"
-                self.showToast("Переключились на \(name)")
-            }
             .store(in: &cancellables)
         Task { await refreshSubscriptions() }
         Task { [weak self] in
@@ -96,13 +81,6 @@ final class AppState: ObservableObject {
                 try? await Task.sleep(for: .seconds(12 * 60 * 60))
                 guard !Task.isCancelled else { return }
                 await self?.refreshSubscriptions()
-            }
-        }
-        Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(60))
-                guard !Task.isCancelled, let self, self.vpn.state == .off else { continue }
-                self.refreshPings()
             }
         }
     }
@@ -116,7 +94,6 @@ final class AppState: ObservableObject {
         if selectedId == nil {
             selectedId = configs.first?.id
         }
-        refreshPings()
     }
 
     func showToast(_ message: String) {
@@ -127,102 +104,96 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Прямые TCP-пробы всех точек. Пока туннель поднят, не запускаем:
-    /// измерения ушли бы в VPN и показали бы путь через прокси, а не до сервера.
-    func refreshPings() {
-        let targets = configs
-        guard !targets.isEmpty else {
-            pings = [:]
-            return
-        }
-        guard vpn.state == .off else { return }
-        Task {
-            let measured = await withTaskGroup(of: (id: String, latencyMs: Int?).self) { group in
-                for cfg in targets {
-                    group.addTask {
-                        (id: cfg.id, latencyMs: await LatencyProbe.measure(host: cfg.server, port: cfg.port))
-                    }
-                }
-                var result: [(id: String, latencyMs: Int?)] = []
-                for await (id, ms) in group {
-                    result.append((id: id, latencyMs: ms))
-                }
-                return result
-            }
-            pings = Dictionary(uniqueKeysWithValues: measured.compactMap { sample in
-                sample.latencyMs.map { (sample.id, $0) }
-            })
-            QualityHistoryStore.shared.record(measured)
-            chooseBestHistoricalPoint()
-        }
-    }
-
-    private func chooseBestHistoricalPoint() {
-        guard vpn.state == .off, smartMode != .manual else { return }
-        let best = configs.max { left, right in
-            (QualityHistoryStore.shared.score(for: left.id) ?? -Double.infinity)
-                < (QualityHistoryStore.shared.score(for: right.id) ?? -Double.infinity)
-        }
-        if let best { selectedId = best.id }
-    }
-
     // MARK: - Проверка трафика
 
     private var healthTask: Task<Void, Never>?
     private var monitoredToken: String?
     private var lastActiveTag: String?
 
+    private func noteActivePoint(_ tag: String?) {
+        guard let tag else { return }
+        defer { lastActiveTag = tag }
+        guard failoverNotifications, let previous = lastActiveTag, previous != tag else { return }
+        let name = configs.first { $0.outboundTag == tag }?.name ?? "другую точку"
+        showToast("Переключились на \(name)")
+    }
+
     private func updateMonitoring(for state: VPNManager.State) {
         let token = state.canDisconnect ? vpn.clashAPIToken : nil
         guard token != monitoredToken else { return }
         healthTask?.cancel()
         healthTask = nil
+        engine.reset()
         stats.stop()
         lastActiveTag = nil
         monitoredToken = token
         guard let token else { return }
+
+        let mode = vpn.sessionMode.flatMap(SmartMode.init(rawValue:)) ?? smartMode
+        let keepCurrent = vpn.sessionMode == nil
+        let interval: Duration = switch mode {
+        case .auto: .seconds(10)
+        case .speed: .seconds(8)
+        case .stability, .manual: .seconds(20)
+        }
         stats.start(secret: token)
-
-        healthTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            while !Task.isCancelled {
+        healthTask = Task { [weak self, engine] in
+            await engine.run(token: token, interval: interval, keepCurrent: keepCurrent) { [weak self] healthy in
                 guard let self, self.monitoredToken == token else { return }
-                guard let health = await self.checkTunnelHealth(token: token) else { return }
-                let interval = health.healthy ? (health.automatic ? 10 : 20) : 5
-                try? await Task.sleep(for: .seconds(interval))
+                self.vpn.reportHealth(healthy, for: token)
+                if healthy { self.noteActivePoint(self.stats.activeTag) }
             }
         }
     }
 
-    private func checkTunnelHealth(token: String) async -> ClashMonitor.TunnelHealth? {
-        let health = await stats.verifyTunnel(
-            probeSystemTraffic: Self.probeSystemTraffic,
-            onOutboundFailure: { tag in
-                if let failed = self.configs.first(where: { $0.outboundTag == tag }) {
-                    QualityHistoryStore.shared.record([(id: failed.id, latencyMs: nil)])
+    @Published private var measuredPings: [String: Int] = [:]
+    private var pingToken: String?
+
+    var pings: [String: Int] {
+        guard pingToken == vpn.clashAPIToken, !connectionIsChanging else { return stats.delays }
+        return measuredPings.merging(stats.delays) { _, live in live }
+    }
+
+    var canMeasurePings: Bool { !configs.isEmpty && !connectionIsChanging }
+
+    func refreshPings() async {
+        guard canMeasurePings, !isMeasuringPings, !Task.isCancelled else { return }
+        isMeasuringPings = true
+        defer { isMeasuringPings = false }
+        let token = vpn.clashAPIToken
+        if token != nil, vpn.sessionMode == nil {
+            // Legacy URL-test groups can react to an individual delay measurement by changing routes.
+            guard let route = await stats.route(), !route.isLegacyAutomatic,
+                  token == vpn.clashAPIToken, !connectionIsChanging else { return }
+        }
+        if pingToken != token {
+            pingToken = token
+            measuredPings = [:]
+        }
+        var seen = Set<String>()
+        let points = configs.filter { seen.insert($0.outboundTag).inserted }
+        for start in stride(from: 0, to: points.count, by: 8) {
+            guard !Task.isCancelled, token == vpn.clashAPIToken, !connectionIsChanging else { return }
+            await withTaskGroup(of: (String, Int?).self) { group in
+                for point in points[start..<min(start + 8, points.count)] {
+                    group.addTask { [stats] in
+                        let tag = point.outboundTag
+                        if token != nil { return (tag, await stats.measureDelay(tag)) }
+                        switch point.protocolLabel {
+                        case "WireGuard", "Hysteria2", "TUIC": return (tag, nil)
+                        default: return (tag, await LatencyProbe.measure(host: point.server, port: point.port))
+                        }
+                    }
                 }
-            },
-            onSearching: {
-                vpn.reportHealth(false, for: token, searchingForPoint: true)
+                for await (tag, delay) in group {
+                    guard !Task.isCancelled, token == vpn.clashAPIToken, !connectionIsChanging else {
+                        group.cancelAll()
+                        return
+                    }
+                    measuredPings[tag] = delay
+                }
             }
-        )
-        guard let health, !Task.isCancelled, monitoredToken == token else { return nil }
-        vpn.reportHealth(health.healthy, for: token, searchingForPoint: health.searching)
-        return health
-    }
-
-    private static func probeSystemTraffic() async -> Bool {
-        guard let url = URL(string: "https://www.gstatic.com/generate_204") else { return false }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.connectionProxyDictionary = [:]
-        configuration.timeoutIntervalForRequest = 6
-        configuration.timeoutIntervalForResource = 8
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        guard let (_, response) = try? await session.data(from: url), response.url == url else {
-            return false
         }
-        return (response as? HTTPURLResponse)?.statusCode == 204
     }
 
     func importFromClipboard() {
@@ -358,20 +329,55 @@ final class AppState: ObservableObject {
     }
 
     var canToggleConnection: Bool {
-        switch vpn.state {
+        guard !isApplyingConnectionSettings else { return false }
+        return switch vpn.state {
         case .connecting, .disconnecting: false
         case .off, .error: selectedConfig != nil
         case .verifying, .on, .degraded: true
         }
     }
 
-    var connectionSettingsApplyOnReconnect: Bool {
-        vpn.state.canDisconnect || vpn.state == .connecting || vpn.state == .disconnecting
+    private var connectionIsChanging: Bool {
+        isApplyingConnectionSettings || vpn.state == .connecting || vpn.state == .disconnecting
+    }
+
+    var canChangeConnectionSettings: Bool { !connectionIsChanging }
+
+    func selectPoint(_ id: String) async {
+        guard canChangeConnectionSettings, configs.contains(where: { $0.id == id }) else { return }
+        let previous = selectedId
+        selectedId = id
+        guard smartMode == .manual, vpn.state.canDisconnect, activeConfig?.id != id else { return }
+        if !(await applyConnectionSettings()) {
+            selectedId = previous
+            reload()
+        }
+    }
+
+    func changeMode(_ mode: SmartMode) async {
+        guard canChangeConnectionSettings, mode != smartMode else { return }
+        let previous = smartMode
+        smartMode = mode
+        if vpn.state.canDisconnect, !(await applyConnectionSettings()) { smartMode = previous }
+    }
+
+    private func applyConnectionSettings() async -> Bool {
+        isApplyingConnectionSettings = true
+        defer { isApplyingConnectionSettings = false }
+        let applied = await vpn.reconnect(rankedConfigId: rankedConfigId)
+        if !applied { showToast("Не удалось применить настройки VPN") }
+        return applied
+    }
+
+    private var rankedConfigId: String? {
+        guard smartMode != .manual else { return nil }
+        let first = QualityHistoryStore.shared.ordered(configs.map(\.outboundTag), on: QualityHistoryStore.networkKey()).first
+        return configs.first { $0.outboundTag == first }?.id
     }
 
     func toggleConnection() async {
         guard canToggleConnection else { return }
-        await vpn.toggle()
+        await vpn.toggle(rankedConfigId: vpn.state.canDisconnect ? nil : rankedConfigId)
     }
 
     var selectedConfig: ConfigStore.StoredConfig? {

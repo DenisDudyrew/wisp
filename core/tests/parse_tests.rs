@@ -462,6 +462,40 @@ fn smart_config_exposes_clash_api_and_urltest() {
 }
 
 #[test]
+fn ranked_config_uses_a_selector_with_wireguard_and_no_background_urltest() {
+    let proxy = "socks5://127.0.0.1:1080";
+    let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE%3D";
+    let wireguard =
+        format!("wireguard://{key}@127.0.0.1:51820?publickey={key}&address=10.10.0.2%2F32");
+    let config: serde_json::Value = serde_json::from_str(
+        &singbox_smart_config(
+            vec![proxy.into(), wireguard.clone()],
+            wireguard,
+            "ranked".into(),
+            vec![],
+            vec![],
+            "utun9".into(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let selector = &config["outbounds"][1];
+    let endpoint = &config["endpoints"][0]["tag"];
+    assert_eq!(config["route"]["final"], "wisp-ranked");
+    assert_eq!(config["dns"]["servers"][0]["detour"], "wisp-ranked");
+    assert_eq!(selector["type"], "selector");
+    assert_eq!(&selector["default"], endpoint);
+    assert_eq!(selector["outbounds"][0], config["outbounds"][0]["tag"]);
+    assert_eq!(&selector["outbounds"][1], endpoint);
+    assert_eq!(selector["interrupt_exist_connections"], true);
+    assert!(config["outbounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|outbound| outbound["type"] != "urltest"));
+}
+
+#[test]
 fn smart_config_rejects_malformed_route_domains() {
     let node = "vless://7c9e6679-7425-40de-944b-e07fc1f90ae7@a.example.com:443?security=tls&sni=a.example.com#A";
     let result = singbox_smart_config(

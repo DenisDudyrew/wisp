@@ -4,13 +4,14 @@ struct ContentView: View {
     @EnvironmentObject var state: AppState
     @AppStorage("didFinishOnboarding") private var didFinishOnboarding = false
     @State private var showOnboarding = false
-    @State private var narrow = false
+    @State private var width: CGFloat = 540
+    private var narrow: Bool { width < 345 }
 
     var body: some View {
-        PointsView(narrow: narrow)
+        PointsView(narrow: narrow, wide: width >= 760)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: Bool.self) { $0.size.width < 345 } action: { isNarrow in
-            narrow = isNarrow
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
+            width = newWidth
         }
         .background(
             ZStack {

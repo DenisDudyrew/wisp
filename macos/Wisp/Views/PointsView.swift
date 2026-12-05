@@ -14,8 +14,8 @@ private enum PointSortOrder: String, CaseIterable {
     func sorted(_ configs: [ConfigStore.StoredConfig], pings: [String: Int]) -> [ConfigStore.StoredConfig] {
         configs.sorted { left, right in
             if self == .latency {
-                let leftPing = pings[left.id] ?? Int.max
-                let rightPing = pings[right.id] ?? Int.max
+                let leftPing = pings[left.outboundTag] ?? Int.max
+                let rightPing = pings[right.outboundTag] ?? Int.max
                 if leftPing != rightPing { return leftPing < rightPing }
             }
             let order = left.name.localizedStandardCompare(right.name)
@@ -27,6 +27,7 @@ private enum PointSortOrder: String, CaseIterable {
 struct PointsView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
     @AppStorage(SharedConfig.DefaultsKey.pointSortOrder) private var sortOrder = PointSortOrder.name
     @State private var showImport = false
     @State private var showRoutes = false
@@ -36,6 +37,9 @@ struct PointsView: View {
     @State private var showCompactConnection = false
 
     let narrow: Bool
+    let wide: Bool
+
+    private var shouldRefreshPings: Bool { controlActiveState == .key && state.canMeasurePings }
 
     private enum ScrollSpace { case points }
 
@@ -84,7 +88,7 @@ struct PointsView: View {
             Divider().overlay(Lime.line)
             ScrollView {
                 VStack(spacing: 0) {
-                    ConnectView(layout: .expanded, showsAction: !showCompactConnection, narrow: narrow)
+                    ConnectView(layout: .expanded, showsAction: !showCompactConnection, narrow: narrow, wide: wide)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showCompactConnection)
                         .onGeometryChange(for: Bool.self) { geometry in
                             geometry.frame(in: .named(ScrollSpace.points)).minY <= -42
@@ -112,6 +116,13 @@ struct PointsView: View {
             addButton
         }
         .background(Lime.panel)
+        .task(id: shouldRefreshPings) {
+            guard shouldRefreshPings else { return }
+            while !Task.isCancelled {
+                await state.refreshPings()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
         .sheet(isPresented: $showImport) {
             importSheet
         }
@@ -155,6 +166,27 @@ struct PointsView: View {
             .disabled(state.configs.isEmpty)
             .accessibilityLabel("Сортировка точек")
             .help(sortOrder.title)
+            Button {
+                Task { await state.refreshPings() }
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(Lime.chipBg)
+                        .overlay(Circle().stroke(Lime.chipBorder))
+                    if state.isMeasuringPings {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "waveform.path")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Lime.chipText)
+                    }
+                }
+                .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Проверить задержку точек")
+            .help(state.vpn.state.canDisconnect ? "Проверить задержку через точки" : "Измерить TCP-задержку до серверов")
+            .disabled(!state.canMeasurePings || state.isMeasuringPings)
             Menu {
                 Button("Из буфера обмена") { state.importFromClipboard() }
                     .disabled(state.isRefreshingSubscriptions)
@@ -187,25 +219,24 @@ struct PointsView: View {
     }
 
     private var modePicker: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let selection = Binding(get: { state.smartMode }, set: { mode in
+            Task { await state.changeMode(mode) }
+        })
+        return VStack(alignment: .leading, spacing: 6) {
             if narrow {
-                Picker("Режим", selection: $state.smartMode) {
+                Picker("Режим", selection: selection) {
                     ForEach(AppState.SmartMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
                 }
                 .help(modeHint)
+                .disabled(!state.canChangeConnectionSettings)
             } else {
-                ModeSegmented(selection: $state.smartMode)
+                ModeSegmented(selection: selection)
+                    .disabled(!state.canChangeConnectionSettings)
                 Text(modeHint)
                     .font(.system(size: 11.5))
                     .foregroundStyle(Lime.textFaint)
-                    .padding(.horizontal, 4)
-            }
-            if state.connectionSettingsApplyOnReconnect {
-                Text("Выбор точки и режима применится при следующем подключении.")
-                    .font(.caption)
-                    .foregroundStyle(Lime.textMuted)
                     .padding(.horizontal, 4)
             }
             if !narrow, state.smartMode != .manual {
@@ -225,9 +256,9 @@ struct PointsView: View {
 
     private var modeHint: String {
         switch state.smartMode {
-        case .auto: "Режим «Авто»: Wisp сам выбирает лучшую точку и переключает без тебя."
-        case .speed: "Режим «Скорость»: приоритет — минимальный отклик."
-        case .stability: "Режим «Стабильность»: реже переключаемся между точками."
+        case .auto: "Режим «Авто»: Wisp ищет рабочую точку по локальному рейтингу."
+        case .speed: "Режим «Скорость»: Wisp чаще проверяет трафик активной точки."
+        case .stability: "Режим «Стабильность»: Wisp реже проверяет трафик активной точки."
         case .manual: "Режим «Вручную»: используется только выбранная точка."
         }
     }
@@ -249,7 +280,8 @@ struct PointsView: View {
     }
 
     private var list: some View {
-        LazyVStack(spacing: 14) {
+        let pings = state.pings
+        return LazyVStack(spacing: 14) {
             ForEach(pointGroups) { group in
                 VStack(spacing: 8) {
                     if let subscription = group.subscription {
@@ -270,15 +302,17 @@ struct PointsView: View {
                         ForEach(group.configs) { cfg in
                             PointRow(
                                 config: cfg,
-                                ping: state.pings[cfg.id],
+                                ping: pings[cfg.outboundTag],
                                 isSelected: cfg.id == state.selectedId,
-                                isActive: cfg.outboundTag == state.stats.activeTag,
+                                isActive: state.vpn.state == .on && cfg.outboundTag == state.stats.activeTag,
+                                isChecking: cfg.outboundTag == state.engine.phase?.tag,
                                 narrow: narrow,
-                                onSelect: { state.selectedId = cfg.id },
+                                onSelect: { Task { await state.selectPoint(cfg.id) } },
                                 // Точки подписки по одному не удаляем:
                                 // удаляется вся подписка из её карточки.
                                 onDelete: group.subscription == nil ? { state.delete(cfg) } : nil
                             )
+                            .disabled(!state.canChangeConnectionSettings)
                         }
                     }
                 }
@@ -449,6 +483,7 @@ private struct PointRow: View {
     let ping: Int?
     let isSelected: Bool
     let isActive: Bool
+    let isChecking: Bool
     let narrow: Bool
     let onSelect: () -> Void
     let onDelete: (() -> Void)?
@@ -513,7 +548,11 @@ private struct PointRow: View {
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(Lime.pingColor(ping))
                     }
-                    if isActive {
+                    if isChecking {
+                        Label("Проверяется", systemImage: "ellipsis.circle")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Lime.amb)
+                    } else if isActive {
                         Label("Активная точка", systemImage: "circle.fill")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Lime.acid)

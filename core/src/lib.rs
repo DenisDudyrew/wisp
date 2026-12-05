@@ -90,7 +90,8 @@ pub fn singbox_full_config(raw_uri: &str, tun_name: &str) -> Result<String, Wisp
 }
 
 /// A full tunnel config that probes all supplied nodes and switches between
-/// them automatically. `mode` accepts `auto`, `speed`, `stability`, or `manual`.
+/// them automatically. `ranked` delegates selection to the local Clash API
+/// client. Other modes are `auto`, `speed`, `stability`, and `manual`.
 #[uniffi::export]
 pub fn singbox_smart_config(
     raw_uris: Vec<String>,

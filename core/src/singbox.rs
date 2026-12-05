@@ -276,10 +276,25 @@ pub fn smart_config_json(
         .find(|cfg| Some(cfg.raw_uri.as_str()) == selected_raw_uri)
         .map(Config::id)
         .unwrap_or_else(|| configs[0].id());
-    let automatic = mode != "manual" && proxy_tags.len() > 1;
-    let final_tag = if automatic { "wisp-auto" } else { &chosen };
+    let ranked = mode == "ranked" && configs.len() > 1;
+    let automatic = mode != "ranked" && mode != "manual" && proxy_tags.len() > 1;
+    let final_tag = if ranked {
+        "wisp-ranked"
+    } else if automatic {
+        "wisp-auto"
+    } else {
+        &chosen
+    };
     let mut outbounds = proxy_outbounds;
-    if automatic {
+    if ranked {
+        outbounds.push(json!({
+            "type": "selector",
+            "tag": "wisp-ranked",
+            "outbounds": configs.iter().map(Config::id).collect::<Vec<_>>(),
+            "default": chosen,
+            "interrupt_exist_connections": true
+        }));
+    } else if automatic {
         outbounds.push(json!({
             "type": "urltest",
             "tag": "wisp-auto",

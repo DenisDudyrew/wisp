@@ -93,7 +93,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
         let configJSON: String
         do {
             configJSON = try singboxSmartConfig(rawUris: rawURIs, selectedRawUri: selectedRawURI,
-                                                mode: mode, directDomains: directDomains,
+                                                mode: mode == "manual" ? mode : "ranked", directDomains: directDomains,
                                                 proxyDomains: proxyDomains, tunName: "utun9")
         } catch WispError.UnsupportedTransport {
             throw HelperError.unsupportedTransport
@@ -213,7 +213,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
         }
         let allowedTypes: Set<String> = [
             "vless", "vmess", "shadowsocks", "trojan", "hysteria2", "tuic",
-            "socks", "http", "anytls", "naive", "urltest", "direct", "block"
+            "socks", "http", "anytls", "naive", "selector", "direct", "block"
         ]
         var tags = Set<String>()
         for outbound in outbounds {

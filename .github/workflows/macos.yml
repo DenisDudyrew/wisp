@@ -133,7 +133,8 @@ jobs:
 
       - name: Test automatic failover
         run: |
-          swiftc macos/Wisp/Core/ClashMonitor.swift macos/Tests/ClashMonitorFailoverTests.swift \
+          swiftc macos/Wisp/Core/{ClashMonitor,QualityHistoryStore,SmartEngine}.swift \
+            macos/Tests/ClashMonitorFailoverTests.swift \
             -o "$RUNNER_TEMP/ClashMonitorFailoverTests"
           "$RUNNER_TEMP/ClashMonitorFailoverTests"
 
