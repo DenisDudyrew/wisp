@@ -1,83 +1,103 @@
-import Foundation
+import CryptoKit
 import Darwin
+import Foundation
+import SystemConfiguration
 
-/// Local, privacy-preserving quality history for Smart Engine.  It stores no
-/// endpoints, credentials, or traffic metadata: only recent probe outcomes by
-/// the opaque configuration ID.
+/// Persists verified outcomes by outbound tag and local network.
+@MainActor
 final class QualityHistoryStore {
-    struct Sample: Codable {
-        let at: Date
-        let latencyMs: Int?
+    enum Outcome: String, Codable { case reachable, inconclusive, failed, stable }
+
+    struct Entry: Codable {
+        var rating = 3
+        var checkedAt = Date.distantPast
+        var outcome: Outcome?
     }
 
-    private struct Store: Codable { var samples: [String: [Sample]] = [:] }
-    static let shared = QualityHistoryStore()
+    private struct Store: Codable {
+        var networks: [String: [String: Entry]] = [:]
+        var lastRewardedSession: String?
+    }
 
-    private let queue = DispatchQueue(label: "com.denisdudyrew.wisp.quality-history")
+    static let shared = QualityHistoryStore(
+        directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Wisp", isDirectory: true)
+    )
+
     private let file: URL
-    private let maxSamples = 72
+    private var store = Store()
 
-    private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let directory = base.appendingPathComponent("Wisp", isDirectory: true)
+    init(directory: URL) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
-        file = directory.appendingPathComponent("quality-history.json")
+        file = directory.appendingPathComponent("point-ratings.json")
         hardenStoragePermissions(directory: directory, file: file)
-    }
-
-    func record(_ measurements: [(id: String, latencyMs: Int?)]) {
-        queue.sync {
-            var store = load()
-            let now = Date()
-            for (id, latency) in measurements {
-                var values = store.samples[id, default: []]
-                values.append(Sample(at: now, latencyMs: latency))
-                store.samples[id] = Array(values.suffix(maxSamples))
-            }
-            save(store)
+        if storageIsPrivate(file: file), let data = try? Data(contentsOf: file),
+           let saved = try? JSONDecoder().decode(Store.self, from: data) {
+            store = saved
         }
     }
 
-    /// Higher is better. A recent success rate dominates; latency and jitter
-    /// decide among healthy points. Samples from the current hour receive a
-    /// small bonus because route quality changes by time of day.
-    func score(for id: String, at now: Date = Date()) -> Double? {
-        queue.sync {
-            let values = load().samples[id, default: []]
-            guard !values.isEmpty else { return nil }
-            let successes = values.compactMap(\.latencyMs)
-            let rate = Double(successes.count) / Double(values.count)
-            guard !successes.isEmpty else { return -1_000 }
-            let sorted = successes.sorted()
-            let median = Double(sorted[sorted.count / 2])
-            let mean = Double(successes.reduce(0, +)) / Double(successes.count)
-            let jitter = sqrt(successes.map { pow(Double($0) - mean, 2) }.reduce(0, +) / Double(successes.count))
-            let hour = Calendar.current.component(.hour, from: now)
-            let recentHour = values.filter { Calendar.current.component(.hour, from: $0.at) == hour }
-            let hourRate = recentHour.isEmpty ? rate : Double(recentHour.compactMap(\.latencyMs).count) / Double(recentHour.count)
-            let base = rate * 700 + hourRate * 100 - median * 1.2 - jitter * 0.8
-            // Серия свежих сбоев (TCP отвечает, а трафик не идёт, или точка
-            // вообще упала) резко опускает точку: каждый подряд идущий с конца
-            // сбой делит итог пополам. Один старый сбой среди успехов почти не
-            // влияет, два свежих — точка проигрывает любой рабочей.
-            var tailFailures = 0
-            for sample in values.reversed() {
-                if sample.latencyMs == nil { tailFailures += 1 } else { break }
-            }
-            return base * pow(0.5, Double(min(tailFailures, 8)))
+    func ordered(_ tags: [String], on network: String?) -> [String] {
+        let entries = network.flatMap { store.networks[$0] } ?? [:]
+        return tags.sorted { left, right in
+            let lhs = entries[left] ?? Entry()
+            let rhs = entries[right] ?? Entry()
+            return (lhs.rating, lhs.checkedAt, left) < (rhs.rating, rhs.checkedAt, right)
         }
     }
 
-    private func load() -> Store {
-        guard storageIsPrivate(file: file) else { return Store() }
-        guard let data = try? Data(contentsOf: file), let store = try? JSONDecoder().decode(Store.self, from: data) else { return Store() }
-        return store
+    func record(_ tag: String, outcome: Outcome, on network: String, at now: Date = Date()) {
+        var entry = store.networks[network]?[tag] ?? Entry()
+        entry.checkedAt = now
+        entry.outcome = outcome
+        store.networks[network, default: [:]][tag] = entry
+        save()
     }
 
-    private func save(_ store: Store) {
-        guard storageIsPrivate(file: file) else { return }
-        guard let data = try? JSONEncoder().encode(store) else { return }
+    func confirmFailures(_ failed: Set<String>, except tag: String, on network: String) {
+        guard !failed.isEmpty else { return }
+        for failedTag in failed where failedTag != tag {
+            var entry = store.networks[network]?[failedTag] ?? Entry()
+            entry.rating = min(5, entry.rating + 1)
+            entry.outcome = .failed
+            store.networks[network]?[failedTag] = entry
+        }
+        save()
+    }
+
+    func rewardStability(_ tag: String, on network: String, session: String, at now: Date = Date()) {
+        var entry = store.networks[network]?[tag] ?? Entry()
+        entry.checkedAt = now
+        if store.lastRewardedSession != session {
+            entry.rating = max(1, entry.rating - 1)
+            entry.outcome = .stable
+            store.lastRewardedSession = session
+        }
+        store.networks[network, default: [:]][tag] = entry
+        save()
+    }
+
+    static func networkKey() -> String? {
+        // The global primary service identifies the underlying Wi-Fi, Ethernet,
+        // or mobile service on macOS, separately from Wisp's utun interface.
+        for family in ["IPv4", "IPv6"] {
+            guard let primary = SCDynamicStoreCopyValue(nil, "State:/Network/Global/\(family)" as CFString) as? [String: Any],
+                  let service = primary["PrimaryService"] as? String,
+                  let interface = primary["PrimaryInterface"] as? String,
+                  !interface.hasPrefix("utun") else { continue }
+            let router = primary["Router"] as? String ?? ""
+            return opaqueKey("\(service)|\(interface)|\(router)")
+        }
+        return nil
+    }
+
+    static func opaqueKey(_ value: String) -> String {
+        SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func save() {
+        guard storageIsPrivate(file: file), let data = try? JSONEncoder().encode(store) else { return }
         try? data.write(to: file, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }

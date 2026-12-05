@@ -8,10 +8,14 @@ struct ConnectView: View {
     let layout: Layout
     let showsAction: Bool
     let narrow: Bool
+    var wide = false
 
     private var vpnState: VPNManager.State { state.vpn.state }
     private var isConnected: Bool { vpnState == .on }
     private var isBusy: Bool { vpnState == .connecting || vpnState == .disconnecting }
+    private var isChecking: Bool {
+        vpnState == .verifying || state.engine.phase.map { $0 != .waiting } == true
+    }
 
     var body: some View {
         switch layout {
@@ -21,35 +25,31 @@ struct ConnectView: View {
     }
 
     private var expanded: some View {
-        VStack(spacing: 10) {
+        let layout = wide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 10))
+        return layout {
             roundButton
-            VStack(spacing: 4) {
+            VStack(alignment: wide ? .leading : .center, spacing: 6) {
                 statusLabel
                     .font(.subheadline.weight(.semibold))
-                if let point = vpnState.canDisconnect ? state.activeConfig : state.selectedConfig {
-                    Text(point.name)
-                        .font(.caption)
+                pointLabel
+                if isConnected, let startedAt = state.vpn.connectedAt {
+                    TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                        let statisticsLayout = narrow
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                            : AnyLayout(HStackLayout(spacing: 14))
+                        statisticsLayout {
+                            stat("Приём", value: rate(state.stats.downMbps), icon: "arrow.down")
+                            stat("Отправка", value: rate(state.stats.upMbps), icon: "arrow.up")
+                            stat("В сети", value: uptime(from: startedAt, to: context.date), icon: "timer")
+                        }
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(Lime.textMuted)
-                        .lineLimit(1)
-                        .help(point.name)
-                }
-            }
-            if isConnected, let startedAt = state.vpn.connectedAt {
-                TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    let statisticsLayout = narrow
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                        : AnyLayout(HStackLayout(spacing: 14))
-                    statisticsLayout {
-                        stat("Приём", value: rate(state.stats.downMbps), icon: "arrow.down")
-                        stat("Отправка", value: rate(state.stats.upMbps), icon: "arrow.up")
-                        stat("В сети", value: uptime(from: startedAt, to: context.date), icon: "timer")
                     }
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(Lime.textMuted)
                 }
             }
+            if wide { Spacer(minLength: 0) }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, wide ? 24 : 12)
         .padding(.vertical, narrow ? 12 : 16)
         .frame(maxWidth: .infinity)
         .background {
@@ -84,11 +84,11 @@ struct ConnectView: View {
                         .tint(Lime.acid)
                 } else {
                     Image(systemName: "power")
-                        .font(.system(size: 32, weight: .medium))
+                    .font(.system(size: wide ? 40 : 32, weight: .medium))
                         .foregroundStyle(isConnected ? Lime.acidDeep : Lime.acid)
                 }
             }
-            .frame(width: narrow ? 76 : 92, height: narrow ? 76 : 92)
+            .frame(width: buttonSize, height: buttonSize)
             .contentShape(Circle())
         }
         .buttonStyle(PowerButtonStyle())
@@ -100,19 +100,14 @@ struct ConnectView: View {
         .opacity(showsAction ? 1 : 0)
     }
 
+    private var buttonSize: CGFloat { wide ? 112 : (narrow ? 76 : 92) }
+
     private var compact: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Text("Wisp")
                     .font(.title3.bold())
-                Group {
-                    if narrow {
-                        Text(statusTitle)
-                            .foregroundStyle(statusColor)
-                    } else {
-                        statusLabel
-                    }
-                }
+                statusLabel
                 .font(.caption)
                 .lineLimit(1)
                 .help(statusTitle)
@@ -143,9 +138,10 @@ struct ConnectView: View {
             }
             .frame(height: 32)
 
+            if showsAction, vpnState.canDisconnect { pointLabel }
             if case .error(let message) = vpnState {
                 connectionMessageArea(message, color: Color(hex: 0xF0B2A9))
-            } else if case .degraded(let message) = vpnState {
+            } else if case .degraded(let message) = vpnState, state.engine.phase == nil {
                 connectionMessageArea(message, color: Lime.amb)
             }
         }
@@ -154,8 +150,39 @@ struct ConnectView: View {
     }
 
     private var statusLabel: some View {
-        Label(statusTitle, systemImage: isConnected ? "circle.fill" : "circle")
-            .foregroundStyle(statusColor)
+        HStack(spacing: 5) {
+            if isChecking {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityHidden(true)
+                Text(statusTitle)
+            } else {
+                Label(statusTitle, systemImage: isConnected ? "circle.fill" : "circle")
+            }
+        }
+        .foregroundStyle(statusColor)
+    }
+
+    @ViewBuilder
+    private var pointLabel: some View {
+        let candidate = state.engine.phase?.tag
+        let point = if let candidate {
+            state.configs.first { $0.outboundTag == candidate }
+        } else if isConnected {
+            state.activeConfig
+        } else if !vpnState.canDisconnect && !isBusy {
+            state.selectedConfig
+        } else {
+            nil as ConfigStore.StoredConfig?
+        }
+        if let point {
+            let title = isConnected && candidate == nil ? "Выход VPN: \(point.name)" : point.name
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(Lime.textMuted)
+                .lineLimit(1)
+                .help(title)
+        }
     }
 
     private func toggle() {
@@ -187,7 +214,17 @@ struct ConnectView: View {
     }
 
     private var statusTitle: String {
-        switch vpnState {
+        if state.isApplyingConnectionSettings, vpnState == .connecting { return "Переподключение…" }
+        switch state.engine.phase {
+        case .preparing: return "Проверка туннеля…"
+        case .candidate(_, let index, let total, let retrying):
+            return retrying ? "Повтор \(index) из \(total)…" : "Поиск \(index) из \(total)…"
+        case .verifying(_, let retrying):
+            return retrying ? "Повтор проверки трафика…" : "Проверка трафика…"
+        case .waiting: return "Пауза перед повтором"
+        case nil: break
+        }
+        return switch vpnState {
         case .off:
             state.configs.isEmpty ? "Добавьте точку для подключения" : "Не подключено"
         case .connecting: "Подключение…"
@@ -200,7 +237,8 @@ struct ConnectView: View {
     }
 
     private var statusColor: Color {
-        switch vpnState {
+        if state.engine.phase != nil { return Lime.amb }
+        return switch vpnState {
         case .on: Lime.acid
         case .connecting, .verifying, .degraded, .disconnecting: Lime.amb
         case .off: Lime.textMuted
@@ -209,7 +247,8 @@ struct ConnectView: View {
     }
 
     private var actionTitle: String {
-        switch vpnState {
+        if state.isApplyingConnectionSettings, vpnState == .connecting { return "Переподключение…" }
+        return switch vpnState {
         case .connecting: "Подключение…"
         case .disconnecting: "Отключение…"
         default: vpnState.canDisconnect ? "Отключить VPN" : "Подключить VPN"

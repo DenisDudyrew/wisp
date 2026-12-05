@@ -14,7 +14,7 @@ export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:$PATH"
 
 echo "==> cargo build --release (aarch64-apple-darwin)"
 cd "$CORE"
-cargo build --release --target aarch64-apple-darwin
+cargo build --locked --release --target aarch64-apple-darwin
 
 mkdir -p "$MACOS/Frameworks/wisp_coreFFI" "$MACOS/Generated"
 

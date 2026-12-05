@@ -3,6 +3,11 @@ import Foundation
 // Test VPNManager with an in-memory profile and a helper that starts no processes.
 @MainActor
 final class HelperClient {
+    static var starts: [(String, String)] = []
+    static var stopCount = 0
+    static var rejectNextStart = false
+
+    private enum StartError: Error { case rejected }
     struct Status {
         var running: Bool
         var startedAt: Date?
@@ -17,10 +22,15 @@ final class HelperClient {
 
     func start(rawURIs: [String], selectedRawURI: String, mode: String,
                directDomains: [String], proxyDomains: [String]) async throws -> StartResult {
-        StartResult()
+        Self.starts.append((selectedRawURI, mode))
+        if Self.rejectNextStart {
+            Self.rejectNextStart = false
+            throw StartError.rejected
+        }
+        return StartResult()
     }
 
-    func stop() async throws {}
+    func stop() async throws { Self.stopCount += 1 }
     func status() async throws -> Status? { nil }
 }
 
@@ -35,8 +45,10 @@ struct SharedConfig {
 
     struct Defaults {
         func string(forKey key: String) -> String? {
-            key == DefaultsKey.selectedConfigId ? "test" : nil
+            Defaults.values[key]
         }
+
+        static var values = [DefaultsKey.selectedConfigId: "test"]
     }
 
     static let sharedDefaults = Defaults()
@@ -45,21 +57,15 @@ struct SharedConfig {
 @MainActor
 struct ConfigStore {
     static let shared = Self()
-    private let uri = "socks5://example.com:1080"
-    func rawUri(for id: String) -> String? { id == "test" ? uri : nil }
-    func allRawUris() -> [String] { [uri] }
+    private let uris = ["test": "socks5://example.com:1080", "other": "socks5://example.org:1080"]
+    func rawUri(for id: String) -> String? { uris[id] }
+    func allRawUris() -> [String] { Array(uris.values) }
 }
 
 @MainActor
 struct HelperInstaller {
     static let shared = Self()
     func ensureRegistered() throws {}
-}
-
-@MainActor
-struct QualityHistoryStore {
-    static let shared = Self()
-    func record(_ samples: [(id: String, latencyMs: Int?)]) {}
 }
 
 @main
@@ -90,6 +96,28 @@ enum VPNManagerStateTests {
         precondition(vpn.state == .verifying, "A delayed probe must not validate the new session")
         vpn.reportHealth(true, for: second)
         precondition(vpn.state == .on)
+
+        SharedConfig.Defaults.values[SharedConfig.DefaultsKey.smartMode] = "manual"
+        let switchedMode = await vpn.reconnect(rankedConfigId: "other")
+        precondition(switchedMode && vpn.sessionMode == "manual")
+        precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "test"))
+        precondition(HelperClient.stopCount == 2 && vpn.state == .verifying)
+
+        SharedConfig.Defaults.values[SharedConfig.DefaultsKey.selectedConfigId] = "other"
+        let switchedPoint = await vpn.reconnect(rankedConfigId: nil)
+        precondition(switchedPoint && vpn.clashAPIToken != second)
+        precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "other"))
+
+        SharedConfig.Defaults.values[SharedConfig.DefaultsKey.smartMode] = "auto"
+        HelperClient.rejectNextStart = true
+        let rejected = await vpn.reconnect(rankedConfigId: "test")
+        precondition(!rejected && vpn.sessionMode == "manual" && vpn.state == .verifying)
+        precondition(HelperClient.starts.suffix(2).map { $0.1 } == ["auto", "manual"])
+        precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "other"))
+
+        let switchedBack = await vpn.reconnect(rankedConfigId: "test")
+        precondition(switchedBack && vpn.sessionMode == "auto")
+        precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "test"))
         print("VPNManager state checks passed")
     }
 }

@@ -1,177 +1,173 @@
 import Combine
 import Foundation
 
-/// Живые метрики из Clash API sing-box, запущенного privileged helper'ом
-/// (127.0.0.1:19090, с одноразовым токеном). WebSocket /traffic даёт байты/сек,
-/// /proxies — задержку активного outbound.
+/// Метрики и управление выходом через локальный Clash API sing-box.
 @MainActor
 final class ClashMonitor: ObservableObject {
-    struct ActiveRoute {
-        let tag: String
-        let hasAutomaticGroup: Bool
-
-        init?(proxies: [String: [String: Any]]) {
-            guard let finalTag = proxies["GLOBAL"]?["now"] as? String else { return nil }
-            hasAutomaticGroup = finalTag == "wisp-auto"
-            let tag = hasAutomaticGroup ? proxies[finalTag]?["now"] as? String : finalTag
-            guard let tag, !tag.isEmpty, tag != "direct", tag != "block", proxies[tag] != nil else {
-                return nil
-            }
-            self.tag = tag
-        }
+    struct Route {
+        let active: String
+        let selectable: [String]
+        let isLegacyAutomatic: Bool
     }
 
-    struct TunnelHealth {
-        let healthy: Bool
-        let automatic: Bool
-        let searching: Bool
+    enum Probe: Equatable {
+        case reachable(Int)
+        case failed
+        case unavailable
     }
 
     @Published private(set) var downMbps: Double?
     @Published private(set) var upMbps: Double?
-    @Published private(set) var activeDelayMs: Int?
-    /// Тег фактически активного outbound (поле `now` группы wisp-auto).
-    /// Может отличаться от выбранного в UI: группу переключает сам sing-box.
     @Published private(set) var activeTag: String?
+    @Published private(set) var delays: [String: Int] = [:]
 
-    private let base: String
+    private let base: URL
     private var webSocketTask: URLSessionWebSocketTask?
-    private var pollTask: Task<Void, Never>?
     private var running = false
     private var secret: String?
-
     private let session: URLSession
+    private let trafficSession: URLSession
 
-    init(port: Int = 19090, sessionConfiguration: URLSessionConfiguration = .ephemeral) {
-        base = "127.0.0.1:\(port)"
+    // Distinct operators. HTTPS and the exact 204 response are required.
+    private static let probeURLs = [
+        URL(string: "https://www.gstatic.com/generate_204")!,
+        URL(string: "https://cp.cloudflare.com/generate_204")!
+    ]
+
+    init(port: Int = 19090, sessionConfiguration: URLSessionConfiguration = .ephemeral,
+         trafficConfiguration: URLSessionConfiguration = .ephemeral) {
+        base = URL(string: "http://127.0.0.1:\(port)")!
         sessionConfiguration.connectionProxyDictionary = [:]
         session = URLSession(configuration: sessionConfiguration)
+        trafficConfiguration.connectionProxyDictionary = [:]
+        trafficConfiguration.timeoutIntervalForRequest = 4
+        trafficConfiguration.timeoutIntervalForResource = 5
+        trafficSession = URLSession(configuration: trafficConfiguration, delegate: NoRedirect(), delegateQueue: nil)
     }
 
-    func start(secret: String?) {
+    func start(secret: String) {
         guard !running else { return }
         self.secret = secret
         running = true
         openWebSocket(attempt: 0)
-        startDelayPolling()
     }
 
     func stop() {
         running = false
+        secret = nil
         webSocketTask?.cancel()
         webSocketTask = nil
-        pollTask?.cancel()
-        pollTask = nil
         downMbps = nil
         upMbps = nil
-        activeDelayMs = nil
         activeTag = nil
-        secret = nil
+        delays = [:]
     }
 
-    // MARK: - Проверка активного маршрута
+    func route() async -> Route? {
+        guard let (data, status) = await request(base.appendingPathComponent("proxies")),
+              status == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let proxies = root["proxies"] as? [String: [String: Any]],
+              let final = proxies["GLOBAL"]?["now"] as? String else { return nil }
 
-    func verifyTunnel(
-        probeSystemTraffic: () async -> Bool,
-        onOutboundFailure: (String) -> Void,
-        onSearching: () -> Void
-    ) async -> TunnelHealth? {
+        let ranked = final == "wisp-ranked"
+        // A running session from an earlier release may still use urltest.
+        let group = ranked || final == "wisp-auto"
+        let active = group ? proxies[final]?["now"] as? String : final
+        guard let active, active != "direct", active != "block", proxies[active] != nil else { return nil }
+        let members = ranked ? proxies[final]?["all"] as? [String] ?? [] : []
+        if activeTag != active { activeTag = active }
+        return Route(active: active, selectable: members, isLegacyAutomatic: final == "wisp-auto")
+    }
+
+    func select(_ tag: String) async -> Bool {
+        guard let body = try? JSONEncoder().encode(["name": tag]),
+              let (_, status) = await request(base.appendingPathComponent("proxies/wisp-ranked"), body: body),
+              status == 204 else { return false }
+        if activeTag != tag { activeTag = tag }
+        return true
+    }
+
+    func probe(_ tag: String) async -> Probe {
+        guard let secret else { return .unavailable }
+        var uncertain = false
+        for target in Self.probeURLs {
+            guard isCurrent(secret) else { return .unavailable }
+            async let systemReachable = checkTraffic(target)
+            let outbound = await checkOutbound(tag, target: target)
+            guard isCurrent(secret) else { return .unavailable }
+            switch outbound {
+            case .reachable(let delay):
+                if await systemReachable, isCurrent(secret) {
+                    if delays[tag] != delay { delays[tag] = delay }
+                    return .reachable(delay)
+                }
+            case .failed: break
+            case .unavailable: uncertain = true
+            }
+        }
+        guard isCurrent(secret) else { return .unavailable }
+        if !uncertain, delays[tag] != nil { delays[tag] = nil }
+        return uncertain ? .unavailable : .failed
+    }
+
+    func measureDelay(_ tag: String) async -> Int? {
         guard let secret else { return nil }
-        func isCurrent() -> Bool { !Task.isCancelled && self.secret == secret }
-
-        var probe = await probeTunnel(probeSystemTraffic)
-        guard isCurrent() else { return nil }
-        if !probe.healthy {
-            if !probe.outboundHealthy, let route = probe.route {
-                onOutboundFailure(route.tag)
-            }
-            if probe.outboundHealthy || probe.route?.hasAutomaticGroup != true {
-                // Give a transient system or manual-route failure one retry.
-                try? await Task.sleep(for: .seconds(2))
-                guard isCurrent() else { return nil }
-                probe = await probeTunnel(probeSystemTraffic)
-                guard isCurrent() else { return nil }
-            }
-            if !probe.outboundHealthy, let failed = probe.route, failed.hasAutomaticGroup {
-                onSearching()
-                let selected = await activeRoute()
-                guard isCurrent() else { return nil }
-                if let selected, selected.tag != failed.tag {
-                    // The single-outbound check already promoted a cached backup.
-                    probe = await probeTunnel(probeSystemTraffic)
-                    guard isCurrent() else { return nil }
-                }
-                if !probe.outboundHealthy {
-                    let failedTag = probe.route?.tag ?? failed.tag
-                    // Keep the successful samples even if some points are still timing out.
-                    await forceGroupRecheck(timeoutMs: 6_000)
-                    guard isCurrent() else { return nil }
-                    let selected = await activeRoute()
-                    guard isCurrent() else { return nil }
-                    if let selected, selected.tag != failedTag {
-                        probe = await probeTunnel(probeSystemTraffic)
-                        guard isCurrent() else { return nil }
-                    }
-                    if !probe.outboundHealthy {
-                        // Larger groups may need more than one batch of probes.
-                        await forceGroupRecheck(timeoutMs: 35_000)
-                        guard isCurrent() else { return nil }
-                        probe = await probeTunnel(probeSystemTraffic)
-                        guard isCurrent() else { return nil }
-                    }
-                }
+        for target in Self.probeURLs {
+            guard isCurrent(secret) else { return nil }
+            if case .reachable(let delay) = await checkOutbound(tag, target: target), isCurrent(secret) {
+                return delay
             }
         }
-        let automatic = probe.route?.hasAutomaticGroup == true
-        return TunnelHealth(healthy: probe.healthy, automatic: automatic, searching: automatic && !probe.outboundHealthy)
+        return nil
     }
 
-    private func probeTunnel(_ probeSystemTraffic: () async -> Bool) async
-        -> (route: ActiveRoute?, outboundHealthy: Bool, healthy: Bool) {
-        async let systemTrafficWorks = probeSystemTraffic()
-        let outbound = await checkActiveOutbound()
-        // Leaving scope cancels the concurrent system probe when the outbound is down.
-        guard outbound.healthy else { return (outbound.route, false, false) }
-        return (outbound.route, true, await systemTrafficWorks)
+    private func checkTraffic(_ url: URL) async -> Bool {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "HEAD"
+        guard let (_, response) = try? await trafficSession.data(for: request),
+              response.url == url else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 204
     }
 
-    private func activeRoute() async -> ActiveRoute? {
-        guard let proxies = await fetchProxies() else { return nil }
-        return ActiveRoute(proxies: proxies)
+    private func checkOutbound(_ tag: String, target: URL) async -> Probe {
+        var url = URLComponents(url: base.appendingPathComponent("proxies").appendingPathComponent(tag)
+            .appendingPathComponent("delay"), resolvingAgainstBaseURL: false)!
+        url.queryItems = [URLQueryItem(name: "url", value: target.absoluteString), URLQueryItem(name: "timeout", value: "4000")]
+        guard let address = url.url, let (data, status) = await request(address, timeout: 5) else { return .unavailable }
+        if status == 503 || status == 504 { return .failed }
+        guard status == 200, let delay = try? JSONDecoder().decode([String: Int].self, from: data)["delay"],
+              delay > 0 else { return .unavailable }
+        return .reachable(delay)
     }
 
-    /// Проверяем конкретную точку: Clash API обновляет её историю и выбор
-    /// группы после пробы. Системный запрос может идти по правилу direct.
-    private func checkActiveOutbound() async -> (route: ActiveRoute?, healthy: Bool) {
-        guard let secret, let route = await activeRoute(),
-              let url = URL(string: "http://\(base)/proxies/\(route.tag)/delay?timeout=5000") else {
-            return (nil, false)
-        }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 7
+    private func isCurrent(_ token: String) -> Bool { !Task.isCancelled && secret == token }
+
+    private func request(_ url: URL, timeout: TimeInterval = 2, body: Data? = nil) async -> (Data, Int)? {
+        guard let secret else { return nil }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
-        do {
-            let (_, response) = try await session.data(for: request)
-            guard self.secret == secret, !Task.isCancelled else { return (nil, false) }
-            return (route, (response as? HTTPURLResponse)?.statusCode == 200)
-        } catch {
-            return (route, false)
+        if let body {
+            request.httpMethod = "PUT"
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        guard let (data, response) = try? await session.data(for: request),
+              isCurrent(secret), let response = response as? HTTPURLResponse else { return nil }
+        return (data, response.statusCode)
     }
 
-    private func forceGroupRecheck(timeoutMs: Int) async {
-        guard let secret,
-              let url = URL(string: "http://\(base)/group/wisp-auto/delay?timeout=\(timeoutMs)") else { return }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = TimeInterval(timeoutMs) / 1_000 + 5
-        request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
-        _ = try? await session.data(for: request)
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
     }
 
     // MARK: - WebSocket /traffic
 
     private func openWebSocket(attempt: Int) {
-        guard running, let url = URL(string: "ws://\(base)/traffic") else { return }
+        guard running, let url = URL(string: "ws://\(base.host!):\(base.port!)/traffic") else { return }
         var request = URLRequest(url: url)
         if let secret { request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization") }
         let task = session.webSocketTask(with: request)
@@ -219,39 +215,4 @@ final class ClashMonitor: ObservableObject {
         }
     }
 
-    // MARK: - /proxies polling
-
-    private func startDelayPolling() {
-        pollTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.pollDelay()
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
-    }
-
-    private func pollDelay() async {
-        guard let proxies = await fetchProxies(),
-              let route = ActiveRoute(proxies: proxies) else { return }
-        activeTag = route.tag
-        let history = proxies[route.tag]?["history"] as? [[String: Any]]
-        activeDelayMs = history?.last?["delay"] as? Int
-    }
-
-    private func fetchProxies() async -> [String: [String: Any]]? {
-        guard let secret, let url = URL(string: "http://\(base)/proxies") else { return nil }
-        do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 3
-            request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await session.data(for: request)
-            guard !Task.isCancelled, self.secret == secret,
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let proxies = root["proxies"] as? [String: [String: Any]] else { return nil }
-            return proxies
-        } catch {
-            return nil
-        }
-    }
 }

@@ -25,6 +25,21 @@ enum SingBoxRunnerLifecycleTests {
         let runner = SingBoxRunner(workDir: directory, executableOverride: executable)
         defer { runner.stopTunnel { _ in } }
         let config = directory.appendingPathComponent("active-config.json")
+        for mode in ["auto", "speed", "stability"] {
+            _ = try start(runner, host: "first.example", mode: mode)
+            let root = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
+            let route = root?["route"] as? [String: Any]
+            try expect(route?["final"] as? String == "wisp-ranked", "\(mode) must start a ranked tunnel")
+            try stop(runner)
+        }
+        do {
+            _ = try start(runner, host: "first.example", mode: "invalid")
+            throw Failure(message: "An unknown XPC mode must be rejected")
+        } catch let error as Failure {
+            try expect(error.message == SingBoxRunner.HelperError.invalidConfig.localizedDescription,
+                       "An unknown mode must fail input validation")
+        }
+
         var token = try start(runner, host: "first.example")
         for _ in 0..<12 {
             try stop(runner)
@@ -56,11 +71,12 @@ enum SingBoxRunnerLifecycleTests {
         print("SingBoxRunner lifecycle checks passed")
     }
 
-    private static func start(_ runner: SingBoxRunner, host: String) throws -> String {
+    private static func start(_ runner: SingBoxRunner, host: String, mode: String = "manual") throws -> String {
         let uri = "socks5://\(host):1080"
+        let uris = mode == "manual" ? [uri] : [uri, "socks5://other.example:1080"]
         var token: String?
         var error: String?
-        runner.startTunnel([uri], selectedRawURI: uri, mode: "manual", directDomains: [], proxyDomains: []) {
+        runner.startTunnel(uris, selectedRawURI: uri, mode: mode, directDomains: [], proxyDomains: []) {
             error = $0
             token = $2
         }

@@ -34,8 +34,18 @@ final class VPNManager: ObservableObject {
     }
     @Published private(set) var connectedAt: Date?
     private(set) var clashAPIToken: String?
+    private(set) var sessionMode: String?
 
     private let helper = HelperClient()
+    private struct ConnectionSettings {
+        let rawURIs: [String]
+        let selectedURI: String
+        let mode: String
+        let directDomains: [String]
+        let proxyDomains: [String]
+    }
+
+    private var appliedSettings: ConnectionSettings?
     private var pollTask: Task<Void, Never>?
     /// true, пока идёт connect/disconnect — поллер в это время состояние не трогает.
     private var busy = false
@@ -56,12 +66,26 @@ final class VPNManager: ObservableObject {
         pollTask?.cancel()
     }
 
-    func connect() async {
-        guard !busy else { return }
+    private func connectionSettings(rankedConfigId: String?) -> ConnectionSettings? {
         let defaults = SharedConfig.sharedDefaults
-        guard let configId = defaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId),
-              ConfigStore.shared.rawUri(for: configId) != nil
-        else {
+        let mode = defaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "auto"
+        let savedId = defaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId)
+        let rankedURI = mode == "manual" ? nil : rankedConfigId.flatMap { ConfigStore.shared.rawUri(for: $0) }
+        guard let selectedURI = rankedURI ?? savedId.flatMap({ ConfigStore.shared.rawUri(for: $0) }) else { return nil }
+        return ConnectionSettings(
+            rawURIs: ConfigStore.shared.allRawUris(),
+            selectedURI: selectedURI,
+            mode: mode,
+            directDomains: (defaults.string(forKey: SharedConfig.DefaultsKey.directDomains) ?? "")
+                .split(whereSeparator: \.isNewline).map(String.init),
+            proxyDomains: (defaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? "")
+                .split(whereSeparator: \.isNewline).map(String.init)
+        )
+    }
+
+    func connect(rankedConfigId: String? = nil) async {
+        guard !busy else { return }
+        guard let settings = connectionSettings(rankedConfigId: rankedConfigId) else {
             state = .error("Сначала добавь и выбери точку")
             return
         }
@@ -71,26 +95,61 @@ final class VPNManager: ObservableObject {
         state = .connecting
         do {
             try HelperInstaller.shared.ensureRegistered()
-            let rawURIs = ConfigStore.shared.allRawUris()
-            let mode = defaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "auto"
-            let directDomains = (defaults.string(forKey: SharedConfig.DefaultsKey.directDomains) ?? "")
-                .split(whereSeparator: \.isNewline).map(String.init)
-            let proxyDomains = (defaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? "")
-                .split(whereSeparator: \.isNewline).map(String.init)
-            let result = try await helper.start(
-                rawURIs: rawURIs,
-                selectedRawURI: ConfigStore.shared.rawUri(for: configId) ?? "",
-                mode: mode,
-                directDomains: directDomains,
-                proxyDomains: proxyDomains
-            )
-            verifySession(startedAt: result.startedAt, token: result.apiToken)
+            try await start(settings)
         } catch {
             clashAPIToken = nil
-            // Сбой старта тоже говорит о качестве точки — учитываем в истории.
-            QualityHistoryStore.shared.record([(id: configId, latencyMs: nil)])
             state = .error(error.localizedDescription)
         }
+    }
+
+    func reconnect(rankedConfigId: String?) async -> Bool {
+        guard !busy, state.canDisconnect,
+              let settings = connectionSettings(rankedConfigId: rankedConfigId) else { return false }
+        let previous = appliedSettings
+        busy = true
+        operation = UUID()
+        defer { busy = false }
+        state = .connecting
+        do {
+            try await helper.stop()
+        } catch {
+            state = .degraded(error.localizedDescription)
+            return false
+        }
+
+        clashAPIToken = nil
+        sessionMode = nil
+        appliedSettings = nil
+        do {
+            try await start(settings)
+            return true
+        } catch {
+            let message = error.localizedDescription
+            if let previous {
+                do {
+                    try await start(previous)
+                    return false
+                } catch {
+                    state = .error("Не удалось восстановить VPN: \(error.localizedDescription)")
+                    return false
+                }
+            }
+            state = .error(message)
+            return false
+        }
+    }
+
+    private func start(_ settings: ConnectionSettings) async throws {
+        let result = try await helper.start(
+            rawURIs: settings.rawURIs,
+            selectedRawURI: settings.selectedURI,
+            mode: settings.mode,
+            directDomains: settings.directDomains,
+            proxyDomains: settings.proxyDomains
+        )
+        appliedSettings = settings
+        sessionMode = settings.mode
+        verifySession(startedAt: result.startedAt, token: result.apiToken)
     }
 
     func disconnect() {
@@ -108,23 +167,22 @@ final class VPNManager: ObservableObject {
             }
             state = .off
             clashAPIToken = nil
+            sessionMode = nil
+            appliedSettings = nil
         }
     }
 
-    func toggle() async {
+    func toggle(rankedConfigId: String? = nil) async {
         switch state {
         case .verifying, .on, .degraded: disconnect()
-        case .off, .error: await connect()
+        case .off, .error: await connect(rankedConfigId: rankedConfigId)
         case .connecting, .disconnecting: break
         }
     }
 
-    func reportHealth(_ healthy: Bool, for token: String, searchingForPoint: Bool = false) {
+    func reportHealth(_ healthy: Bool, for token: String) {
         guard clashAPIToken == token, state.canDisconnect else { return }
-        let message = searchingForPoint
-            ? "Проверка трафика не прошла. Ищу рабочую точку…"
-            : "Туннель запущен, но проверка трафика не прошла"
-        let next: State = healthy ? .on : .degraded(message)
+        let next: State = healthy ? .on : .degraded("Туннель запущен, но проверка трафика не прошла")
         if next != state { state = next }
     }
 
@@ -142,10 +200,14 @@ final class VPNManager: ObservableObject {
               !busy, operation == requestedDuring else { return }
         if status.running, let token = status.apiToken {
             if !state.canDisconnect || clashAPIToken != token {
+                sessionMode = nil
+                appliedSettings = nil
                 verifySession(startedAt: status.startedAt ?? Date(), token: token)
             }
         } else if !status.running, state.canDisconnect {
             clashAPIToken = nil
+            sessionMode = nil
+            appliedSettings = nil
             if let lastError = status.lastError {
                 state = .error(lastError)
             } else {
