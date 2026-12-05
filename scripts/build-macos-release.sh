@@ -6,17 +6,26 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:$PATH"
 
-TAG="${1:-}"
-if [[ "$TAG" == "-h" || "$TAG" == "--help" ]]; then
-    echo "Usage: $0 vX.Y.Z [build-number] (v0.x.y for untagged test builds)"
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "Usage: $0 [vX.Y.Z [build-number]] (v0.x.y for untagged test builds)"
     exit 0
 fi
+APP_VERSION="$(sed -nE 's/^MARKETING_VERSION = ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' Version.xcconfig)"
+if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Invalid application version in Version.xcconfig." >&2
+    exit 1
+fi
+TAG="${1:-v$APP_VERSION}"
 if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$#" -gt 2 ]]; then
-    echo "Usage: $0 vX.Y.Z [build-number] (v0.x.y for untagged test builds)" >&2
+    echo "Usage: $0 [vX.Y.Z [build-number]] (v0.x.y for untagged test builds)" >&2
     exit 2
 fi
 
 COMMIT="$(git rev-parse HEAD)"
+if [[ "$TAG" != v0.* && "$TAG" != "v$APP_VERSION" ]]; then
+    echo "Release tag $TAG does not match app version $APP_VERSION." >&2
+    exit 1
+fi
 if [[ "$TAG" != v0.* ]] && [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}" 2>/dev/null || true)" != "$COMMIT" ]]; then
     echo "Check out the local release tag $TAG before building." >&2
     exit 1
@@ -66,7 +75,7 @@ scripts/check-protocol-configs.sh
     xcodegen generate
     xcodebuild -project Wisp.xcodeproj -scheme Wisp -configuration Release \
       -destination 'platform=macOS,arch=arm64' -derivedDataPath "$WORK/build" \
-      MARKETING_VERSION="${TAG#v}" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+      CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
       CODE_SIGNING_ALLOWED=NO build
 )
 
@@ -114,7 +123,7 @@ codesign --verify --deep --strict --verbose=2 "$STAGE/Applications/Wisp.app"
 PKG="$ARTIFACTS/Wisp-$TAG.pkg"
 pkgbuild --root "$STAGE" \
   --scripts packaging/macos/scripts --component-plist packaging/macos/components.plist \
-  --identifier com.denisdudyrew.wisp.pkg --version "${TAG#v}" --install-location / \
+  --identifier com.denisdudyrew.wisp.pkg --version "$APP_VERSION" --install-location / \
   --ownership recommended "$PKG"
 pkgutil --expand "$PKG" "$WORK/expanded-pkg"
 lsbom -p f/ "$WORK/expanded-pkg/Bom" > "$WORK/pkg-owners"
