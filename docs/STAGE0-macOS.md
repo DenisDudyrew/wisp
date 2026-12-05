@@ -12,11 +12,11 @@ cargo install uniffi --version 0.33.0 --locked --features cli
 cargo install cargo-about --version 0.9.3 --locked --features cli
 ```
 
-Создай локальный тег на коммите, из которого выпускаешь релиз, и собери установщик из корня репозитория. Например, для `v1.0.6`:
+Возьми номер релиза из [Version.xcconfig](../Version.xcconfig). Создай соответствующий локальный тег на коммите выпуска и собери установщик из корня репозитория. Например, для `v1.0.6`:
 
 ```bash
 git tag -a v1.0.6 -m 'Wisp v1.0.6'
-./scripts/build-macos-release.sh v1.0.6
+./scripts/build-macos-release.sh
 (cd dist/v1.0.6 && shasum -a 256 -c ./*.sha256)
 ```
 

@@ -25,6 +25,16 @@ cargo test --manifest-path core/Cargo.toml --locked
 
 [Сборка и проверки macOS](docs/STAGE0-macOS.md) · [Результаты проверок](docs/IMPLEMENTATION_STATUS.md) · [План развития](docs/PLAN.md) · [Модель безопасности](docs/SECURITY.md) · [Интерфейс](docs/UX.md)
 
+### Версия приложения
+
+Одна ветка с PR для изменений приложения получает одну версию. Включи Git-хук один раз в своём клоне:
+
+```bash
+git config --local core.hooksPath .githooks
+```
+
+Начинай ветку от актуального `main`. Первый коммит с правками кода или сборки увеличит patch в [Version.xcconfig](Version.xcconfig). Следующие коммиты в этой ветке сохранят тот же номер. Правки только документации и настроек GitHub Actions версию не меняют. Для намеренного повышения minor или major внеси нужный номер в `Version.xcconfig` и добавь файл в коммит. Если параллельные PR получили одинаковый номер, обнови номер второй ветки перед мержем.
+
 | Каталог | Назначение |
 | --- | --- |
 | [core/](core/) | Rust-парсеры, модели, генерация sing-box JSON и UniFFI API |
