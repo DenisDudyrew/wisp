@@ -1,30 +1,37 @@
 # Разработка и сборка для macOS
 
-Целевая сборка — Apple Silicon, macOS 14.0 и новее. Используй Xcode, XcodeGen, Rust с таргетом `aarch64-apple-darwin`, Go и UniFFI bindgen. Источник версий CI и параметров релизной сборки — [macOS workflow](../.github/workflows/macos.yml).
+Целевая сборка — Apple Silicon, macOS 14.0 и новее. На машине разработчика нужны Xcode, XcodeGen, Go и Rust с таргетом `aarch64-apple-darwin`. Версии инструментов для ручной сборки на GitHub указаны в [macOS workflow](../.github/workflows/macos.yml).
 
-## Локальная Release-сборка
+## Локальная сборка установщика
 
-Из корня репозитория:
+Один раз подготовь Rust и генераторы, если они ещё не установлены.
 
 ```bash
-cargo test --manifest-path core/Cargo.toml --locked
+rustup target add aarch64-apple-darwin
 cargo install uniffi --version 0.33.0 --locked --features cli
-./scripts/build-core.sh
-./scripts/build-singbox.sh
-./scripts/check-protocol-configs.sh
-
-cd macos
-xcodegen
-xcodebuild -project Wisp.xcodeproj -scheme Wisp -configuration Release \
-  -destination 'platform=macOS,arch=arm64' -derivedDataPath build \
-  CODE_SIGNING_ALLOWED=NO build
+cargo install cargo-about --version 0.9.3 --locked --features cli
 ```
 
-Результат — `macos/build/Build/Products/Release/Wisp.app`. Команды собирают приложение без установки системной службы. Для подписанного bundle, архивов исходников, SHA-256 и PKG используй шаги релизного workflow.
+Создай локальный тег на коммите, из которого выпускаешь релиз, и собери установщик из корня репозитория. Например, для `v1.0.6`:
+
+```bash
+git tag -a v1.0.6 -m 'Wisp v1.0.6'
+./scripts/build-macos-release.sh v1.0.6
+(cd dist/v1.0.6 && shasum -a 256 -c ./*.sha256)
+```
+
+В `dist/v1.0.6/` появятся установщик `Wisp-v1.0.6.pkg`, архивы исходников Wisp, sing-box и Rust-зависимостей, а также контрольные суммы. Скрипт проверяет Rust-ядро, конфиги sing-box, подписи приложения и владельцев файлов внутри установщика. Для пробной сборки можно указать версию вида `v0.0.1` без локального тега.
 
 ## Публикация
 
-Тег `v1.x.y` запускает сборку. Для публикации нужно отдельно запустить macOS workflow на этом теге с параметром `publish_release=true`. По завершении проверь список файлов релиза и SHA-256 скачанного PKG.
+После проверки установки PKG и живого туннеля отправь тег и создай черновик релиза с готовыми файлами.
+
+```bash
+git push origin refs/tags/v1.0.6
+gh release create v1.0.6 --verify-tag --draft --generate-notes dist/v1.0.6/*
+```
+
+Проверь список файлов и опубликуй черновик в GitHub Releases. Сборки macOS, Android и Windows в GitHub Actions запускаются вручную через **Run workflow**. Пуш ветки, PR и тег сами сборку не запускают.
 
 ## Правило очистки dev- и тестовых запусков
 

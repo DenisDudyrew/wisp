@@ -1,17 +1,6 @@
 name: Android Build
 
 on:
-  push:
-    branches: [main, 'codex/**']
-    paths:
-      - 'android/**'
-      - 'core/**'
-      - '.github/workflows/android.yml'
-  pull_request:
-    paths:
-      - 'android/**'
-      - 'core/**'
-      - '.github/workflows/android.yml'
   workflow_dispatch:
 
 permissions:

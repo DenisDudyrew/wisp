@@ -30,7 +30,7 @@ cargo test --manifest-path core/Cargo.toml --locked
 | [core/](core/) | Rust-парсеры, модели, генерация sing-box JSON и UniFFI API |
 | [macos/](macos/) | SwiftUI-клиент, локальное хранилище и привилегированный launchd-helper |
 | [android/](android/) и [windows/](windows/) | Kotlin/Compose и WPF-прототипы на общем Rust-ядре |
-| [scripts/](scripts/), [packaging/](packaging/) и [.github/workflows/](.github/workflows/) | Сборка, тесты, упаковка и публикация |
+| [scripts/](scripts/), [packaging/](packaging/) и [.github/workflows/](.github/workflows/) | Локальная сборка и упаковка, ручные сборки GitHub Actions |
 | [design-prototype/](design-prototype/) и [app/](app/) | Веб-прототипы интерфейса |
 
 Код Wisp распространяется под [MIT License](LICENSE). Условия распространения sing-box и место хранения лицензий описаны в [уведомлениях о сторонних компонентах](docs/THIRD_PARTY_NOTICES.md).

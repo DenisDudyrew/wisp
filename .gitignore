@@ -15,6 +15,7 @@ macos/Generated/
 # XcodeGen генерирует проект из project.yml
 macos/Wisp.xcodeproj/
 macos/build/
+/dist/
 
 # macOS
 .DS_Store
