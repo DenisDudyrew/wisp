@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euo pipefail
+
+branch="$(git symbolic-ref --quiet --short HEAD)" || exit 0
+[[ "$branch" != main ]] || exit 0
+
+if git diff --cached --quiet -- core macos android windows packaging scripts; then
+    exit 0
+fi
+
+version_file=Version.xcconfig
+# An intentional version change staged by the author takes precedence.
+if ! git diff --cached --quiet -- "$version_file"; then
+    exit 0
+fi
+
+base="$(git merge-base HEAD refs/remotes/origin/main 2>/dev/null ||
+        git merge-base HEAD refs/heads/main 2>/dev/null)" || exit 0
+base_config="$(git show "$base:$version_file" 2>/dev/null)" || exit 0
+current_config="$(git show "HEAD:$version_file")"
+[[ "$current_config" == "$base_config" ]] || exit 0
+
+if ! git diff --quiet -- "$version_file"; then
+    echo "Stage or set aside your version edit before committing app changes." >&2
+    exit 1
+fi
+
+if [[ ! "$current_config" =~ ^MARKETING_VERSION\ =\ ([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    echo "Invalid version in $version_file." >&2
+    exit 1
+fi
+major="${BASH_REMATCH[1]}"
+minor="${BASH_REMATCH[2]}"
+patch="${BASH_REMATCH[3]}"
+version="$major.$minor.$((10#$patch + 1))"
+printf 'MARKETING_VERSION = %s\n' "$version" > "$version_file"
+git add -- "$version_file"
+echo "Wisp version for this branch: $version"

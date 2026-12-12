@@ -5,12 +5,15 @@ options:
     macOS: "14.0"
   xcodeVersion: "16.0"
 
+configFiles:
+  Debug: ../Version.xcconfig
+  Release: ../Version.xcconfig
+
 settings:
   base:
     SWIFT_VERSION: "5.9"
     GENERATE_INFOPLIST_FILE: NO
     CURRENT_PROJECT_VERSION: 1
-    MARKETING_VERSION: 0.1.0
     DEVELOPMENT_TEAM: ""   # не нужен: раздача ad-hoc, без Apple Developer Program
     CODE_SIGN_STYLE: Manual
 
