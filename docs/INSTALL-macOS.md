@@ -1,14 +1,16 @@
 # Установка Wisp на macOS
 
-**[Wisp v1.0.4](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.4)** предназначен для Mac с Apple Silicon. Минимальная версия в сборке — macOS 14.0. Для PKG нужны права администратора.
+[English](en/INSTALL-macOS.md) · [Документация](README.md)
+
+**[Wisp v1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6)** предназначен для Mac с Apple Silicon. Минимальная версия в сборке — macOS 14.0. Для PKG нужны права администратора.
 
 ## Установка
 
-1. Скачай [Wisp-v1.0.4.pkg](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.4/Wisp-v1.0.4.pkg) и [файл SHA-256](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.4/Wisp-v1.0.4.pkg.sha256) из одного релиза.
+1. Скачай [Wisp-v1.0.6.pkg](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.6/Wisp-v1.0.6.pkg) и [файл SHA-256](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.6/Wisp-v1.0.6.pkg.sha256) из одного релиза.
 2. В папке загрузки проверь контрольную сумму. Продолжай установку при результате `OK`.
 
    ```sh
-   shasum -a 256 -c Wisp-v1.0.4.pkg.sha256
+   shasum -a 256 -c Wisp-v1.0.6.pkg.sha256
    ```
 
 3. Открой PKG и подтверди установку. Если macOS блокирует скачанный пакет предупреждением о разработчике, для проверенного файла открой **Системные настройки → Конфиденциальность и безопасность** и воспользуйся командой «Всё равно открыть», если она доступна. Оставь Gatekeeper включённым. [Инструкция Apple](https://support.apple.com/en-us/102445)
@@ -19,6 +21,10 @@ PKG устанавливает `/Applications/Wisp.app` и регистриру�
 ## Обновление
 
 Отключи VPN, закрой Wisp и запусти PKG следующей версии поверх текущей установки. Установщик прекращает обновление при наличии активного конфига туннеля. Профили хранятся отдельно в `~/Library/Application Support/Wisp/`.
+
+## Проверка локальной 1.0.7
+
+Если у тебя локальная сборка, используй её собственный файл SHA-256. После обновления проверь версию приложения, сохранённые подписки и ручной выбор. Открой поиск по ⌘F. Очисти запрос и убедись, что группы вернулись в прежнее состояние. [Проверка активного VPN](RELEASE_NOTES_v1.0.7.md)
 
 ## Подпись и целостность
 

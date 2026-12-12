@@ -1,6 +1,16 @@
 # Wisp для Android
 
+[English](../docs/en/Android.md) · [Документация](../docs/README.md)
+
 Пакет `com.denisdudyrew.wisp` рассчитан на Android 8.0 и новее, ABI `arm64-v8a` и `x86_64`. Системный туннель работает в foreground-сервисе и переживает закрытие экрана приложения.
+
+## Установка и обновление
+
+Скачай APK и соответствующую контрольную сумму из [стабильного релиза 1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6). Сверь SHA-256, открой APK и подтверди установку. Для обновления поверх существующего приложения нужны тот же сертификат и больший versionCode. У 1.0.7 номер сборки 6.
+
+Добавь ссылку или подписку и разреши Android создать VPN. При нажатии на режим откроется меню. В 1.0.7 галочка показывает сохранённый выбор, а подпись «Активная точка» — текущий выход. Нажми на протокол для подробностей.
+
+Фоновое задание JobScheduler учитывает интервал провайдера и сохраняется после перезагрузки. Без интервала Wisp использует 12 часов. При ошибке сохраняется рабочая копия, повтор назначается через 10 минут. Android может отложить запуск из-за ограничений сети или энергосбережения. Нажми на время обновления, чтобы увидеть сведения о подписке.
 
 ## Сборка
 
@@ -11,10 +21,10 @@ export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 rustup target add aarch64-linux-android x86_64-linux-android
 cargo install uniffi --version 0.33.0 --locked --features cli
 go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12 github.com/sagernet/gomobile/cmd/gobind@v0.1.12
-gradle --no-daemon -p android :app:assembleRelease
+gradle --no-daemon -p android :app:lintRelease :app:assembleRelease
 ```
 
-Для release-подписи используй `zipalign -P 16` перед `apksigner sign`. Подписывай обновления одним ключом. Для проверки запусти `apksigner verify --verbose --print-certs` и `zipalign -c -P 16 4` на итоговом APK.
+Неподписанный файл появится в `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Для release-подписи используй `zipalign -P 16` перед `apksigner sign`. Подписывай обновления одним ключом. Для проверки запусти `apksigner verify --verbose --print-certs` и `zipalign -c -P 16 4` на итоговом APK.
 
 ## Уведомления
 
