@@ -9,7 +9,9 @@ final class QualityHistoryStore {
     enum Outcome: String, Codable { case reachable, inconclusive, failed, stable }
 
     struct Entry: Codable {
-        var rating = 3
+        static let defaultRating = 3
+
+        var rating = Self.defaultRating
         var checkedAt = Date.distantPast
         var outcome: Outcome?
     }
@@ -63,6 +65,31 @@ final class QualityHistoryStore {
             entry.outcome = .failed
             store.networks[network]?[failedTag] = entry
         }
+        save()
+    }
+
+    func recordBackgroundCheck(reachable: Set<String>, failed: Set<String>, on network: String, at now: Date = Date()) {
+        guard !reachable.isEmpty || !failed.isEmpty else { return }
+        var entries = store.networks[network, default: [:]]
+        for tag in reachable {
+            var entry = entries[tag] ?? Entry()
+            entry.checkedAt = now
+            entry.outcome = .reachable
+            if entry.rating > Entry.defaultRating { entry.rating -= 1 }
+            entries[tag] = entry
+        }
+        for tag in failed {
+            var entry = entries[tag] ?? Entry()
+            entry.checkedAt = now
+            if reachable.isEmpty {
+                entry.outcome = .inconclusive
+            } else {
+                entry.rating = min(5, entry.rating + 1)
+                entry.outcome = .failed
+            }
+            entries[tag] = entry
+        }
+        store.networks[network] = entries
         save()
     }
 

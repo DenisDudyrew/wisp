@@ -1,0 +1,26 @@
+<resources>
+    <!-- Widget hosts render these colors outside the app's Compose theme. -->
+    <color name="wisp_widget_ink">#111310</color>
+    <color name="wisp_widget_ink_text">#243313</color>
+    <color name="wisp_widget_panel_on">#1D2518</color>
+    <color name="wisp_widget_chip">#293323</color>
+    <color name="wisp_widget_border">#3A482E</color>
+    <color name="wisp_widget_active_border">#627E47</color>
+    <color name="wisp_widget_text">#EFF1E9</color>
+    <color name="wisp_widget_muted">#AEBE9C</color>
+    <color name="wisp_widget_lime">#D4F58A</color>
+    <color name="wisp_widget_amber">#E9C17C</color>
+    <color name="wisp_widget_error">#F0B2A9</color>
+
+    <string name="wisp_widget_compact_name">Wisp · компактный</string>
+    <string name="wisp_widget_wide_name">Wisp · состояние VPN</string>
+    <string name="wisp_widget_description">Включение и отключение Wisp с главного экрана</string>
+    <string name="wisp_widget_initial_status">VPN отключён</string>
+    <string name="wisp_connect_label">Подключить VPN</string>
+
+    <style name="Theme.Wisp.Control" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+</resources>

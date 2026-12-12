@@ -36,13 +36,16 @@ final class SmartEngine: ObservableObject {
     private let history: QualityHistoryStore
     private let networkKey: () -> String?
     private let stabilityWindow: Duration
+    private let now: () -> ContinuousClock.Instant
+    private static let backgroundInterval: Duration = .seconds(60 * 60)
 
     init(stats: ClashMonitor, history: QualityHistoryStore, networkKey: @escaping () -> String?,
-         stabilityWindow: Duration = .seconds(60)) {
+         stabilityWindow: Duration = .seconds(60), now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.stats = stats
         self.history = history
         self.networkKey = networkKey
         self.stabilityWindow = stabilityWindow
+        self.now = now
     }
 
     func reset() { phase = nil }
@@ -54,6 +57,10 @@ final class SmartEngine: ObservableObject {
         var working: WorkingPoint?
         var rewarded = false
         var resumeCurrent = keepCurrent
+        var nextBackgroundCheck = now() + Self.backgroundInterval
+        var backgroundCheck: Task<Void, Never>?
+        var isCheckingPoints = false
+        defer { backgroundCheck?.cancel() }
         phase = .preparing
 
         while !Task.isCancelled {
@@ -63,19 +70,24 @@ final class SmartEngine: ObservableObject {
             let currentNetwork = networkKey()
             if currentNetwork != network {
                 // A network change breaks the stability window and invalidates unconfirmed failures.
+                backgroundCheck?.cancel()
                 network = currentNetwork
                 working = nil
                 pass = nil
             }
 
             guard let route else {
+                backgroundCheck?.cancel()
                 working = nil
                 phase = .preparing
                 onHealth(false)
                 try? await Task.sleep(for: .seconds(1))
                 continue
             }
-            if working?.tag != route.active { working = nil }
+            if let workingTag = working?.tag, workingTag != route.active {
+                backgroundCheck?.cancel()
+                working = nil
+            }
 
             let ranked = !route.selectable.isEmpty
             if pass == nil, ranked {
@@ -113,11 +125,16 @@ final class SmartEngine: ObservableObject {
                 continue
             }
 
+            let wasWorking = working != nil
             var result = await stats.probe(tag)
             guard !Task.isCancelled else { return }
-            guard network == networkKey() else { continue }
+            guard network == networkKey() else {
+                backgroundCheck?.cancel()
+                continue
+            }
             if result == .failed {
                 // A failed observation breaks the continuous stability window even if the retry succeeds.
+                backgroundCheck?.cancel()
                 working = nil
                 if case .candidate(let tag, let index, let total, _) = phase {
                     phase = .candidate(tag: tag, index: index, total: total, retrying: true)
@@ -153,11 +170,26 @@ final class SmartEngine: ObservableObject {
                 }
                 phase = nil
                 onHealth(true)
+                let checkTime = self.now()
+                if !Task.isCancelled, !isCheckingPoints, checkTime >= nextBackgroundCheck,
+                   let network, !route.isLegacyAutomatic, !route.points.isEmpty {
+                    nextBackgroundCheck = checkTime + Self.backgroundInterval
+                    isCheckingPoints = true
+                    backgroundCheck = Task {
+                        defer { isCheckingPoints = false }
+                        await checkPoints(route.points, on: network, token: token)
+                    }
+                }
                 try? await Task.sleep(for: interval)
                 continue
             }
 
+            backgroundCheck?.cancel()
             working = nil
+            if wasWorking, ranked {
+                // Include changes to the rating made since the last search.
+                pass = Pass(tags: history.ordered(route.selectable.filter { $0 != tag }, on: network))
+            }
             if result == .failed {
                 if let network { history.record(tag, outcome: .inconclusive, on: network) }
                 pass?.failed.insert(tag)
@@ -168,5 +200,44 @@ final class SmartEngine: ObservableObject {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+    }
+
+    private func checkPoints(_ points: [String], on network: String, token: String) async {
+        let tags = Set(points).sorted()
+        let parallelism = 4
+        var reachable = Set<String>()
+        var failed = Set<String>()
+        for start in stride(from: 0, to: tags.count, by: parallelism) {
+            guard isBackgroundCheckCurrent(on: network, token: token) else { return }
+            await withTaskGroup(of: (String, ClashMonitor.Probe).self) { group in
+                for tag in tags[start..<min(start + parallelism, tags.count)] {
+                    group.addTask { (tag, await self.checkPoint(tag, on: network, token: token)) }
+                }
+                for await (tag, result) in group {
+                    guard isBackgroundCheckCurrent(on: network, token: token) else {
+                        group.cancelAll()
+                        break
+                    }
+                    switch result {
+                    case .reachable: reachable.insert(tag)
+                    case .failed: failed.insert(tag)
+                    case .unavailable: break
+                    }
+                }
+            }
+        }
+        guard isBackgroundCheckCurrent(on: network, token: token) else { return }
+        history.recordBackgroundCheck(reachable: reachable, failed: failed, on: network)
+    }
+
+    private func checkPoint(_ tag: String, on network: String, token: String) async -> ClashMonitor.Probe {
+        let isCurrent = { self.isBackgroundCheckCurrent(on: network, token: token) }
+        let result = await stats.probeOutbound(tag, while: isCurrent)
+        guard result == .failed else { return result }
+        return await stats.probeOutbound(tag, while: isCurrent)
+    }
+
+    private func isBackgroundCheckCurrent(on network: String, token: String) -> Bool {
+        stats.isCurrent(token) && networkKey() == network
     }
 }

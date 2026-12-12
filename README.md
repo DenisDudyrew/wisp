@@ -4,7 +4,7 @@ Wisp — VPN-клиент для macOS, который подключается 
 
 **[Скачать Wisp v1.0.4 для macOS Apple Silicon](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.4/Wisp-v1.0.4.pkg)** · [Страница релиза и SHA-256](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.4) · [Инструкция по установке](docs/INSTALL-macOS.md)
 
-Для macOS заявленная минимальная версия — **14.0**. Для установки системного компонента нужны права администратора. Windows и Android доступны в репозитории как экспериментальные сборки. [Статус платформ](docs/STATUS.md)
+Для macOS заявленная минимальная версия — **14.0**. Для установки системного компонента нужны права администратора. Для Android есть сборка с системным VPN. Windows доступна как экспериментальная сборка. [Статус платформ](docs/STATUS.md) · [Сборка Android](android/README.md)
 
 ## Что умеет Wisp
 
@@ -39,7 +39,7 @@ git config --local core.hooksPath .githooks
 | --- | --- |
 | [core/](core/) | Rust-парсеры, модели, генерация sing-box JSON и UniFFI API |
 | [macos/](macos/) | SwiftUI-клиент, локальное хранилище и привилегированный launchd-helper |
-| [android/](android/) и [windows/](windows/) | Kotlin/Compose и WPF-прототипы на общем Rust-ядре |
+| [android/](android/) и [windows/](windows/) | Kotlin/Compose с Android VpnService и WPF-клиент на общем Rust-ядре |
 | [scripts/](scripts/), [packaging/](packaging/) и [.github/workflows/](.github/workflows/) | Локальная сборка и упаковка, ручные сборки GitHub Actions |
 | [design-prototype/](design-prototype/) и [app/](app/) | Веб-прототипы интерфейса |
 
@@ -139,7 +139,7 @@ flowchart TD
 | Доставка macOS | Опубликован arm64 PKG. CI проверил подпись приложения и состав пакета. SHA-256 скачанного PKG совпала | Установка и обновление именно `v1.0.4` на чистой поддерживаемой macOS |
 | Туннель и правила | Автотесты покрывают переподключение и состояния VPN. Реальный sing-box подтвердил приоритет правил на loopback | Сквозной TUN-прогон с DNS, IPv4/IPv6, сменой сети, сном и проверкой маршрутов после остановки |
 | Импорт | Автотесты покрывают порт 80, ограничения, частичный импорт и политику HTTPS-загрузки | Живое обновление подписок и сохранение последней рабочей копии при отказе провайдера |
-| Android и Windows | CI собрал debug APK и Windows x64 bundle для изменений общего ядра | Android требует VPN-сервиса. Windows требует проверки TUN на устройстве и отдельной границы привилегий |
+| Android и Windows | Android использует VpnService и встроенный sing-box. CI для Windows собирает x64 bundle | Сквозная проверка на реальных устройствах |
 
 **Главный приоритет** — проверить цепочку «установить → подключить → восстановить связь → отключить» на чистой macOS. Сбой в этой цепочке влияет на сетевую связность всей системы. Следом идут совместимость импорта и понятная диагностика провайдерских конфигураций. Выпуск Android и Windows зависит от подтверждения системной интеграции на каждой платформе.
 

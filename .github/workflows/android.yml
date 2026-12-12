@@ -20,10 +20,18 @@ jobs:
       # GitHub ubuntu-latest runners already ship the Android SDK with
       # sdkmanager on PATH. android-actions/setup-android@v3 breaks on
       # cmdline-tools 16.0 (`sdkmanager tools` package no longer exists).
-      - name: Install Android NDK
+      - name: Install Android SDK and NDK
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: false
+
+      - name: Install gomobile bindings generator
+        run: go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12 github.com/sagernet/gomobile/cmd/gobind@v0.1.12
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -38,6 +46,12 @@ jobs:
 
       - name: Build debug APK
         run: gradle --no-daemon -p android :app:assembleDebug
+
+      - name: Verify APK compatibility
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$APK"
 
       - uses: actions/upload-artifact@v4
         with:

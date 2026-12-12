@@ -4,17 +4,23 @@ private final class ClashStub: URLProtocol, @unchecked Sendable {
     struct State {
         var active = "a"
         var members = ["a", "b", "c"]
+        var points: [String]?
+        var legacyAutomatic = false
         var down: Set<String> = []
+        var unavailable: Set<String> = []
+        var slow: Set<String> = []
         var cloudflareOnly: Set<String> = []
         var rejectedSelections: Set<String> = []
         var selectionAttempts: [String] = []
         var checked: [String] = []
         var switched: [String] = []
         var latencyOnly = false
+        var allowsBackgroundChecks = false
     }
 
     static let lock = NSLock()
     nonisolated(unsafe) static var state = State()
+    private var delayedResponse: DispatchWorkItem?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -33,12 +39,14 @@ private final class ClashStub: URLProtocol, @unchecked Sendable {
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
             switch url.path {
             case "/proxies":
-                let final = Self.state.members.isEmpty ? Self.state.active : "wisp-ranked"
+                let group = Self.state.legacyAutomatic ? "wisp-auto" : "wisp-ranked"
+                let final = Self.state.members.isEmpty ? Self.state.active : group
+                let points = Self.state.points ?? Self.state.members + [Self.state.active]
                 var proxies: [String: [String: Any]] = [
-                    "GLOBAL": ["now": final],
-                    "wisp-ranked": ["now": Self.state.active, "all": Self.state.members],
+                    "GLOBAL": ["now": final, "all": points + [group]],
+                    group: ["now": Self.state.active, "all": Self.state.members],
                 ]
-                for tag in Self.state.members + [Self.state.active] { proxies[tag] = [:] }
+                for tag in points { proxies[tag] = [:] }
                 let body = try! JSONSerialization.data(withJSONObject: ["proxies": proxies])
                 return (200, body)
             case "/proxies/wisp-ranked":
@@ -55,22 +63,34 @@ private final class ClashStub: URLProtocol, @unchecked Sendable {
                 let path = url.pathComponents
                 guard path.count == 4, path[3] == "delay" else { return (404, Data()) }
                 let tag = path[2]
-                precondition(Self.state.latencyOnly || tag == Self.state.active,
+                precondition(Self.state.latencyOnly || Self.state.allowsBackgroundChecks || tag == Self.state.active,
                              "Traffic verification requires selecting the point first")
                 let target = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                     .first(where: { $0.name == "url" })?.value
                 let host = URL(string: target ?? "")?.host ?? "unknown"
                 Self.state.checked.append("\(tag)/\(host)")
+                if Self.state.unavailable.contains(tag) { return (500, Data()) }
                 return Self.state.down.contains(tag) ? (504, Data()) : (200, Data(#"{"delay":42}"#.utf8))
             }
         }
         let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
-        client?.urlProtocolDidFinishLoading(self)
+        let send = { [weak self] in
+            guard let self else { return }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        let path = url.pathComponents
+        if path.count == 4, Self.lock.withLock({ Self.state.slow.contains(path[2]) }) {
+            let work = DispatchWorkItem(block: send)
+            delayedResponse = work
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(500), execute: work)
+        } else {
+            send()
+        }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() { delayedResponse?.cancel() }
 
     private func requestBody() -> Data {
         if let body = request.httpBody { return body }
@@ -98,7 +118,13 @@ enum ClashMonitorFailoverTests {
         try await allDownAndCancel()
         try await manualAndStability()
         try await measuresInactivePointWithoutSwitching()
-        print("Ranked Smart Engine checks passed")
+        try await schedulesBackgroundChecks()
+        try await allPointsDownDuringBackgroundCheck()
+        try await cancelsBackgroundCheckOnNetworkChange()
+        try await cancelsBackgroundCheckOnFailover()
+        try await usesBackgroundRatingForFailover()
+        try await skipsBackgroundChecksInLegacyMode()
+        print("Smart Engine failover and background checks passed")
     }
 
     private static func measuresInactivePointWithoutSwitching() async throws {
@@ -234,9 +260,144 @@ enum ClashMonitorFailoverTests {
         }
     }
 
+    private static func schedulesBackgroundChecks() async throws {
+        let start = ContinuousClock.now
+        var now = start
+        let initial = ClashStub.State(members: [], points: ["a", "b", "b", "c", "d"], down: ["c"],
+                                      unavailable: ["d"], allowsBackgroundChecks: true)
+        try await withEngine(initial, now: { now }) { engine, _, history, directory in
+            history.record("b", outcome: .reachable, on: "wifi")
+            history.confirmFailures(["b"], except: "a", on: "wifi")
+            history.confirmFailures(["b"], except: "a", on: "wifi")
+            var heartbeats = 0
+            let task = Task { await engine.run(token: "fixture", interval: .milliseconds(20)) { _ in heartbeats += 1 } }
+            defer { task.cancel() }
+
+            await waitUntil { heartbeats >= 1 }
+            now = start + .seconds(3599)
+            await waitUntil { heartbeats >= 3 }
+            precondition(checks(of: "b") == 0)
+            now = start + .seconds(3600)
+            await waitUntil { rating("c", on: "wifi", in: directory) == 4 }
+            precondition(rating("b", on: "wifi", in: directory) == 4)
+            precondition(rating("d", on: "wifi", in: directory) == nil)
+            precondition(checks(of: "b") == 1 && checks(of: "c") == 4)
+
+            now = start + .seconds(3600 * 4)
+            await waitUntil { rating("c", on: "wifi", in: directory) == 5 }
+            let afterScan = heartbeats
+            await waitUntil { heartbeats >= afterScan + 3 }
+            precondition(checks(of: "b") == 2 && checks(of: "c") == 8)
+            precondition(rating("b", on: "wifi", in: directory) == 3)
+            precondition(snapshot().active == "a" && snapshot().selectionAttempts.isEmpty)
+        }
+    }
+
+    private static func allPointsDownDuringBackgroundCheck() async throws {
+        let start = ContinuousClock.now
+        var now = start
+        try await withEngine(.init(members: ["a", "b"], allowsBackgroundChecks: true), now: { now }) { engine, _, _, directory in
+            let task = Task {
+                await engine.run(token: "fixture", interval: .seconds(60)) { healthy in
+                    precondition(healthy)
+                    ClashStub.lock.withLock { ClashStub.state.down = ["a", "b"] }
+                    now = start + .seconds(3600)
+                }
+            }
+            defer { task.cancel() }
+            await waitUntil { rating("b", on: "wifi", in: directory) != nil }
+            precondition(rating("a", on: "wifi", in: directory) == 3)
+            precondition(rating("b", on: "wifi", in: directory) == 3)
+            precondition(checks(of: "b") == 4 && snapshot().selectionAttempts.isEmpty)
+        }
+    }
+
+    private static func cancelsBackgroundCheckOnNetworkChange() async throws {
+        let start = ContinuousClock.now
+        var now = start
+        var network = "wifi"
+        let initial = ClashStub.State(members: [], points: ["a", "b", "c"], slow: ["c"], allowsBackgroundChecks: true)
+        try await withEngine(initial, networkKey: { network }, now: { now }) { engine, _, _, directory in
+            let task = Task {
+                await engine.run(token: "fixture", interval: .milliseconds(20)) { healthy in
+                    precondition(healthy)
+                    now = start + .seconds(3600)
+                }
+            }
+            defer { task.cancel() }
+            await waitUntil { checks(of: "c") == 1 }
+            network = "mobile"
+            await waitUntil { rating("a", on: "mobile", in: directory) != nil }
+            network = "wifi"
+            try? await Task.sleep(for: .milliseconds(600))
+            for tag in ["b", "c"] {
+                precondition(rating(tag, on: "wifi", in: directory) == nil)
+                precondition(rating(tag, on: "mobile", in: directory) == nil)
+            }
+            precondition(snapshot().selectionAttempts.isEmpty)
+        }
+    }
+
+    private static func cancelsBackgroundCheckOnFailover() async throws {
+        let start = ContinuousClock.now
+        var now = start
+        let initial = ClashStub.State(slow: ["c"], allowsBackgroundChecks: true)
+        try await withEngine(initial, now: { now }) { engine, _, _, directory in
+            var recovered = false
+            let task = Task {
+                await engine.run(token: "fixture", interval: .milliseconds(20)) { healthy in
+                    now = start + .seconds(3600)
+                    recovered = healthy && snapshot().active == "b"
+                }
+            }
+            defer { task.cancel() }
+            await waitUntil { checks(of: "c") == 1 }
+            ClashStub.lock.withLock { ClashStub.state.down.formUnion(["a"]) }
+            await waitUntil { recovered }
+            precondition(rating("c", on: "wifi", in: directory) == nil)
+            precondition(snapshot().selectionAttempts == ["b"])
+        }
+    }
+
+    private static func usesBackgroundRatingForFailover() async throws {
+        let start = ContinuousClock.now
+        var now = start
+        try await withEngine(.init(down: ["c"], allowsBackgroundChecks: true), now: { now }) { engine, _, history, directory in
+            history.record("b", outcome: .reachable, on: "wifi")
+            history.confirmFailures(["b"], except: "a", on: "wifi")
+            let task = Task {
+                await engine.run(token: "fixture", interval: .milliseconds(20)) { _ in now = start + .seconds(3600) }
+            }
+            defer { task.cancel() }
+            await waitUntil { rating("c", on: "wifi", in: directory) == 4 }
+            precondition(rating("b", on: "wifi", in: directory) == 3)
+            ClashStub.lock.withLock { ClashStub.state.down.formUnion(["a"]) }
+            await waitUntil { snapshot().active == "b" && checks(of: "b") >= 2 }
+            precondition(snapshot().selectionAttempts == ["b"])
+        }
+    }
+
+    private static func skipsBackgroundChecksInLegacyMode() async throws {
+        let start = ContinuousClock.now
+        var now = start
+        try await withEngine(.init(legacyAutomatic: true), now: { now }) { engine, _, _, _ in
+            var heartbeats = 0
+            let task = Task {
+                await engine.run(token: "fixture", interval: .milliseconds(20)) { healthy in
+                    precondition(healthy)
+                    now = start + .seconds(3600)
+                    heartbeats += 1
+                }
+            }
+            defer { task.cancel() }
+            await waitUntil { heartbeats >= 3 }
+            precondition(checks(of: "a") >= 3 && checks(of: "b") == 0 && checks(of: "c") == 0)
+        }
+    }
+
     private static func withEngine(
         _ initial: ClashStub.State, networkKey: @escaping () -> String? = { "wifi" },
-        stabilityWindow: Duration = .seconds(60),
+        stabilityWindow: Duration = .seconds(60), now: @escaping () -> ContinuousClock.Instant = { .now },
         _ body: (SmartEngine, ClashMonitor, QualityHistoryStore, URL) async -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("wisp-ratings-\(UUID())")
@@ -248,13 +409,16 @@ enum ClashMonitorFailoverTests {
         let traffic = URLSessionConfiguration.ephemeral
         traffic.protocolClasses = [ClashStub.self]
         let stats = ClashMonitor(port: 1, sessionConfiguration: local, trafficConfiguration: traffic)
-        let engine = SmartEngine(stats: stats, history: history, networkKey: networkKey, stabilityWindow: stabilityWindow)
+        let engine = SmartEngine(stats: stats, history: history, networkKey: networkKey,
+                                 stabilityWindow: stabilityWindow, now: now)
         stats.start(secret: "fixture")
         defer { stats.stop() }
         await body(engine, stats, history, directory)
     }
 
     private static func snapshot() -> ClashStub.State { ClashStub.lock.withLock { ClashStub.state } }
+
+    private static func checks(of tag: String) -> Int { snapshot().checked.filter { $0.hasPrefix("\(tag)/") }.count }
 
     private static func waitUntil(_ done: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(6)
