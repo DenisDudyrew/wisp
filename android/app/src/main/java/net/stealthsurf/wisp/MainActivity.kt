@@ -23,8 +23,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -99,6 +97,7 @@ private fun WispScreen() {
     var notifyPointSwitch by remember { mutableStateOf(preferences.getBoolean(WispVpnService.NOTIFY_POINT_SWITCH, true)) }
     var sort by remember { mutableStateOf(preferences.getString("point-sort", "name").orEmpty()) }
     var offlinePings by remember { mutableStateOf<Map<String, Int?>>(emptyMap()) }
+    var offlineTimes by remember { mutableStateOf(emptyMap<String, Long>()) }
     var offlineProgress by remember { mutableStateOf<ProbeProgress?>(null) }
     var offlineScan by remember { mutableStateOf<Job?>(null) }
     var collapsedGroups by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
@@ -172,16 +171,7 @@ private fun WispScreen() {
     }
 
     suspend fun persist(updated: Profiles) {
-        require(updated.points.size <= 512) { "В Wisp помещается до 512 точек" }
-        require(updated.points.sumOf { it.rawUri.toByteArray().size } <= 4 * 1024 * 1024) { "Список точек больше 4 МБ" }
-        val oldIds = profiles.points.map { it.id }.toSet()
-        withContext(Dispatchers.IO) { ProfileStore.save(app, updated) }
-        profiles = updated
-        if (updated.points.none { it.id == selectedId }) select(updated.points.firstOrNull()?.id)
-        if (updated.points.map { it.id }.toSet() != oldIds) {
-            if (updated.points.isEmpty() && WispVpnService.state.value.status.running) WispVpnService.stop(context)
-            else WispVpnService.reload(context)
-        }
+        SubscriptionUpdates.save(app, profiles, updated)
     }
 
     fun submitImport() {
@@ -232,22 +222,7 @@ private fun WispScreen() {
         busy = true
         refreshingSubscriptions = targets.map { it.id }.toSet()
         try {
-            var next = profiles
-            var success = 0
-            for (subscription in targets) {
-                val imported = try {
-                    withContext(Dispatchers.IO) { importProfiles(subscription.url, subscription.url) }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
-                if (imported != null && imported.report.configs.isNotEmpty()) {
-                    next = next.withSubscription(subscription.url, imported)
-                    success++
-                }
-            }
-            if (success > 0) persist(next)
+            val success = SubscriptionUpdates.refresh(app, targets)
             if (announce) message = when (success) {
                 0 -> "Подписки не обновились. Сохранённые точки доступны"
                 targets.size -> "Подписки обновлены"
@@ -287,18 +262,20 @@ private fun WispScreen() {
         if (offlineScan?.isActive == true || vpn.status.running) return
         val points = profiles.points
         offlineScan = scope.launch {
-            val groups = points.groupBy(TcpEndpoint::forPoint)
+            val groups = points.groupBy(TcpEndpoint::forPoint).filterKeys { it != null }
+            val total = groups.values.sumOf { it.size }
             var completed = 0
-            offlineProgress = ProbeProgress(completed, points.size)
+            offlineProgress = ProbeProgress(completed, total)
             try {
                 probePoints(groups.entries.toList(), parallelism = 12) { (endpoint, shared) ->
                     val time = endpoint?.measure()
-                    shared.associate { it.id to time }
+                    if (endpoint == null) emptyMap() else shared.associate { it.id to time }
                 }.collect { measured ->
                     if (WispVpnService.state.value.status.running) return@collect
                     completed += measured.size
                     offlinePings = offlinePings + measured
-                    offlineProgress = ProbeProgress(completed, points.size)
+                    offlineTimes = offlineTimes + measured.keys.associateWith { System.currentTimeMillis() }
+                    offlineProgress = ProbeProgress(completed, total)
                 }
             } finally {
                 offlineProgress = null
@@ -318,31 +295,24 @@ private fun WispScreen() {
 
     LaunchedEffect(Unit) {
         try {
-            profiles = withContext(Dispatchers.IO) { ProfileStore.load(app) }
-            if (profiles.points.none { it.id == selectedId }) select(profiles.points.firstOrNull()?.id)
+            val initial = SubscriptionUpdates.load(app)
+            SubscriptionUpdates.schedule(app, initial)
+            SubscriptionUpdates.current.collect { latest ->
+                if (latest != null) {
+                    if (mode == "manual" && selectedId != null && latest.points.none { it.id == selectedId }) {
+                        message = SubscriptionUpdates.MISSING
+                    }
+                    profiles = latest
+                    selectedId = preferences.getString("selected-point", null)
+                    if (mode != "manual" && latest.points.none { it.id == selectedId }) select(latest.points.firstOrNull()?.id)
+                    loading = false
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             storeError = "Не удалось открыть хранилище точек"
-        } finally {
             loading = false
-        }
-    }
-
-    LaunchedEffect(loading, storeError, profiles.subscriptions) {
-        if (loading || storeError != null || profiles.subscriptions.isEmpty()) return@LaunchedEffect
-        while (true) {
-            val now = System.currentTimeMillis()
-            val nextRefresh = profiles.subscriptions.minOf { it.nextRefreshAt }
-            if (nextRefresh > now) {
-                delay(nextRefresh - now)
-            } else if (busy) {
-                delay(1_000)
-            } else {
-                refreshSubscriptions(profiles.subscriptions.filter { it.nextRefreshAt <= now }, false)
-                // Successful updates restart this effect with their new deadlines.
-                delay(10 * 60 * 1_000L)
-            }
         }
     }
 
@@ -352,7 +322,7 @@ private fun WispScreen() {
         if (message == text) message = null
     }
 
-    val canToggle = (!loading && profiles.points.isNotEmpty() || vpn.status.running) && vpn.status != VpnStatus.STOPPING
+    val canToggle = (!loading && profiles.points.isNotEmpty() && (mode != "manual" || selectedId != null) || vpn.status.running) && vpn.status != VpnStatus.STOPPING
     val canChange = !loading && !busy && vpn.status != VpnStatus.STARTING && vpn.status != VpnStatus.STOPPING
     val buttonLabel = if (vpn.status.running) "Отключить VPN" else "Подключить VPN"
     val pings = if (vpn.status.running) vpn.pings else offlinePings
@@ -444,6 +414,9 @@ private fun WispScreen() {
                                     },
                                 )
                             }
+                            if (mode == "manual" && selectedId == null && !loading && profiles.points.isNotEmpty()) {
+                                item { Text(SubscriptionUpdates.MISSING, color = Lime.amber) }
+                            }
                             item(key = "points") {
                                 PointsHeading(
                                     sort = sort,
@@ -530,6 +503,7 @@ private fun WispScreen() {
                                             (vpn.status == VpnStatus.SEARCHING || vpn.status == VpnStatus.RECOVERING)
                                         PointRow(
                                             point, active, selected, checking, canChange, pings[point.id],
+                                            measuredAt = (if (vpn.status.running) vpn.measuredAt else offlineTimes)[point.id],
                                             choose = {
                                                 val changed = selectedId != point.id
                                                 select(point.id)
@@ -629,14 +603,18 @@ private fun WispScreen() {
             )
         }
 
+        val lastWarning = if (vpn.status.running) "Точек больше не останется. VPN отключится."
+            else "Точек больше не останется. Для подключения придётся добавить новую."
         deletePoint?.let { point ->
-            DeleteDialog(point.name, "Точка исчезнет из списка.", { deletePoint = null }) {
+            val last = profiles.standalone.none { it.id != point.id } && profiles.subscriptions.none { it.configs.isNotEmpty() }
+            DeleteDialog(point.name, if (last) lastWarning else "Точка исчезнет из списка.", { deletePoint = null }) {
                 deletePoint = null
                 delete(profiles.copy(standalone = profiles.standalone.filterNot { it.id == point.id }))
             }
         }
         deleteSubscription?.let { source ->
-            DeleteDialog(source.name, "Точки из других источников останутся в списке.", { deleteSubscription = null }) {
+            val last = profiles.standalone.isEmpty() && profiles.subscriptions.none { it.url != source.url && it.configs.isNotEmpty() }
+            DeleteDialog(source.name, if (last) lastWarning else "Точки из других источников останутся в списке.", { deleteSubscription = null }) {
                 deleteSubscription = null
                 delete(profiles.copy(subscriptions = profiles.subscriptions.filterNot { it.url == source.url }))
             }
@@ -655,6 +633,8 @@ private fun statusColor(status: VpnStatus) = when (status) {
 private fun ConnectionPanel(state: VpnState, selectedName: String?, enabled: Boolean, label: String, onToggle: () -> Unit) {
     val connected = state.status == VpnStatus.CONNECTED
     val inProgress = state.status.running && !connected
+    val indicator = if (state.status == VpnStatus.RECOVERING) Lime.amber else Lime.acid
+    val motion = Settings.Global.getFloat(LocalContext.current.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
     val outline = RoundedCornerShape(18.dp)
     OutlinedCard(
         Modifier.fillMaxWidth(), shape = outline,
@@ -684,8 +664,12 @@ private fun ConnectionPanel(state: VpnState, selectedName: String?, enabled: Boo
                 val face = if (connected) Modifier.background(Lime.connectGradient, CircleShape)
                     else Modifier.background(Lime.chip, CircleShape)
                 Box(face.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (inProgress) CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 2.dp, color = Lime.acid)
-                    else PowerIcon(Modifier.size(32.dp), if (connected) Lime.acidDeep else Lime.acid)
+                    if (inProgress && motion) {
+                        CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 3.dp, color = indicator)
+                    } else if (inProgress) {
+                        Box(Modifier.fillMaxSize().border(3.dp, indicator, CircleShape))
+                    }
+                    PowerIcon(Modifier.size(32.dp), if (connected) Lime.acidDeep else Lime.acid)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -695,7 +679,9 @@ private fun ConnectionPanel(state: VpnState, selectedName: String?, enabled: Boo
             }
             val pointName = state.point?.name ?: selectedName.takeIf { state.status == VpnStatus.OFF }
             if (pointName != null) {
-                Text(if (connected) "Выход VPN: $pointName" else pointName, color = Lime.textMuted,
+                val latency = state.pings[state.point?.id]?.let { " · $it мс" }.orEmpty()
+                val exit = remember(pointName) { exitName(pointName) }
+                Text(if (connected) "$exit$latency" else pointName, color = Lime.textMuted,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodySmall)
             }
@@ -749,52 +735,28 @@ private fun ModePicker(
     changeMode: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val fontScale = LocalDensity.current.fontScale
-    val hint = when (mode) {
-        "speed" -> "Чаще проверяет трафик активной точки."
-        "stability" -> "Реже проверяет трафик активной точки."
-        "manual" -> "Использует только выбранную точку."
-        else -> "Ищет рабочую точку по рейтингу этой сети."
-    }
+    var expanded by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedCard(
-            Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = Lime.segment),
-            border = BorderStroke(1.dp, Lime.line),
-        ) {
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(3.dp)) {
-                val columns = if (maxWidth < 344.dp || fontScale > 1.10f) 2 else 4
-                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    modes.entries.chunked(columns).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            row.forEach { (value, label) ->
-                                val active = mode == value
-                                Surface(
-                                    modifier = Modifier.weight(1f)
-                                        .selectable(active, enabled = enabled, role = Role.Tab) { changeMode(value) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (active) colors.primary else Color.Transparent,
-                                ) {
-                                    Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 3.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center) {
-                                        Text(
-                                            label, textAlign = TextAlign.Center,
-                                            color = if (active) colors.onPrimary else colors.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontSize = if (columns == 4) 12.sp else 14.sp,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+        Box {
+            OutlinedCard(
+                onClick = { expanded = true }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.outlinedCardColors(containerColor = Lime.segment),
+                border = BorderStroke(1.dp, Lime.line),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Режим подключения", Modifier.weight(1f), color = colors.onSurface)
+                    Text(modes.getValue(mode), color = Lime.acid)
+                    WispIcon(Glyph.DOWN, Lime.acid, Modifier.padding(start = 8.dp).size(14.dp))
+                }
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                modes.forEach { (value, label) ->
+                    DropdownMenuItem(text = { Text(if (mode == value) "✓ $label" else label) },
+                        onClick = { expanded = false; changeMode(value) })
                 }
             }
         }
-        Text(hint, Modifier.padding(horizontal = 4.dp), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         if (mode != "manual") {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 40.dp).toggleable(

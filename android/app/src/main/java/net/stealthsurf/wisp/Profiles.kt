@@ -30,10 +30,11 @@ internal data class Subscription(
     val refreshedAt: Long,
     val metadata: SubscriptionMetadata? = null,
     val importWarning: String? = null,
+    val lastFailure: String? = null,
+    val retryAt: Long? = null,
 ) {
     val name: String get() = metadata?.title ?: URI(url).host ?: "Подписка"
-    val nextRefreshAt: Long get() = if (metadata == null) 0
-        else refreshedAt + (metadata.updateIntervalHours ?: 12) * 3_600_000L
+    val nextRefreshAt: Long get() = retryAt ?: (refreshedAt + (metadata?.updateIntervalHours ?: 12) * 3_600_000L)
     val id: String = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
         .joinToString("") { "%02x".format(it) }
 }
@@ -126,6 +127,8 @@ internal object ProfileStore {
                         put("refreshedAt", subscription.refreshedAt)
                         put("points", encode(subscription.configs))
                         put("metadata", subscription.metadata?.toJson())
+                        put("lastFailure", subscription.lastFailure)
+                        put("retryAt", subscription.retryAt)
                         put("importWarning", subscription.importWarning)
                     })
                 }
@@ -160,6 +163,8 @@ internal object ProfileStore {
                     configs = decode(item.getJSONArray("points")),
                     refreshedAt = item.getLong("refreshedAt"),
                     metadata = item.optJSONObject("metadata")?.let(SubscriptionMetadata::fromJson),
+                    lastFailure = item.optString("lastFailure").takeIf(String::isNotBlank),
+                    retryAt = item.optLong("retryAt").takeIf { it > 0 },
                     importWarning = item.optString("importWarning").takeIf(String::isNotBlank),
                 )
             },

@@ -3,6 +3,8 @@ import SwiftUI
 struct ConnectView: View {
     @EnvironmentObject var state: AppState
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     enum Layout { case expanded, compact }
 
     let layout: Layout
@@ -78,7 +80,14 @@ struct ConnectView: View {
                     .fill(isConnected ? AnyShapeStyle(Lime.connectGradient) : AnyShapeStyle(Lime.chipBg))
                     .overlay { Circle().strokeBorder(Lime.acid.opacity(isConnected ? 0.4 : 0.27)) }
                     .shadow(color: Lime.acid.opacity(isConnected ? 0.22 : 0.08), radius: 16)
-                if isBusy {
+                if isChecking {
+                    TimelineView(.animation(paused: reduceMotion)) { tick in
+                        Circle().trim(from: 0, to: 0.72)
+                            .stroke(statusColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(reduceMotion ? -90 : tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) * 180))
+                    }
+                }
+                if isBusy && !reduceMotion {
                     ProgressView()
                         .controlSize(.small)
                         .tint(Lime.acid)
@@ -151,7 +160,7 @@ struct ConnectView: View {
 
     private var statusLabel: some View {
         HStack(spacing: 5) {
-            if isChecking {
+            if isChecking && !reduceMotion {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityHidden(true)
@@ -176,7 +185,8 @@ struct ConnectView: View {
             nil as ConfigStore.StoredConfig?
         }
         if let point {
-            let title = isConnected && candidate == nil ? "Выход VPN: \(point.name)" : point.name
+            let latency = state.pings[point.outboundTag].map { " · \($0) мс" } ?? ""
+            let title = isConnected && candidate == nil ? "Выход VPN: \(point.name)\(latency)" : point.name
             Text(title)
                 .font(.caption)
                 .foregroundStyle(Lime.textMuted)

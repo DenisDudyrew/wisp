@@ -103,6 +103,7 @@ git archive --format=tar --prefix="wisp-$TAG/" "$COMMIT" | gzip -n > "$ARTIFACTS
 test -x "$APP/Contents/MacOS/Wisp"
 test -x "$HELPER"
 test -x "$LAUNCH_SERVICES/sing-box"
+xattr -cr "$APP"
 codesign --force --sign - "$LAUNCH_SERVICES/sing-box"
 codesign --force --sign - -i "$HELPER_ID" "$HELPER"
 codesign --force --deep --sign - "$APP"

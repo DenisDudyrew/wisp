@@ -20,6 +20,7 @@ final class ClashMonitor: ObservableObject {
     @Published private(set) var downMbps: Double?
     @Published private(set) var upMbps: Double?
     @Published private(set) var activeTag: String?
+    @Published private(set) var checkedAt: [String: Date] = [:]
     @Published private(set) var delays: [String: Int] = [:]
 
     private let base: URL
@@ -62,6 +63,7 @@ final class ClashMonitor: ObservableObject {
         upMbps = nil
         activeTag = nil
         delays = [:]
+        checkedAt = [:]
     }
 
     func route() async -> Route? {
@@ -105,6 +107,7 @@ final class ClashMonitor: ObservableObject {
             switch outbound {
             case .reachable(let delay):
                 if await systemReachable, isCurrent(secret) {
+                    checkedAt[tag] = Date()
                     if delays[tag] != delay { delays[tag] = delay }
                     return .reachable(delay)
                 }
@@ -113,8 +116,21 @@ final class ClashMonitor: ObservableObject {
             }
         }
         guard isCurrent(secret) else { return .unavailable }
-        if !uncertain, delays[tag] != nil { delays[tag] = nil }
+        if !uncertain {
+            checkedAt[tag] = Date()
+            delays[tag] = nil
+        }
         return uncertain ? .unavailable : .failed
+    }
+
+    func recordBackgroundProbe(_ result: Probe, for tag: String) {
+        guard tag != activeTag else { return }
+        switch result {
+        case .reachable(let delay): delays[tag] = delay
+        case .failed: delays[tag] = nil
+        case .unavailable: return
+        }
+        checkedAt[tag] = Date()
     }
 
     func measureDelay(_ tag: String) async -> Int? {

@@ -75,24 +75,58 @@ final class AppState: ObservableObject {
         vpn.$state
             .sink { [weak self] state in self?.updateMonitoring(for: state) }
             .store(in: &cancellables)
-        Task { await refreshSubscriptions() }
         Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(12 * 60 * 60))
-                guard !Task.isCancelled else { return }
-                await self?.refreshSubscriptions()
+            while !Task.isCancelled, self != nil {
+                await self?.refreshSubscriptions(dueOnly: true)
+                try? await Task.sleep(for: .seconds(30))
             }
         }
     }
 
+    @Published private(set) var selectionWarning: String?
+    private var pendingSync = false
+    private var preserveExit = false
+
     func reload() {
+        let old = configs
+        let saved = selectedConfig?.rawUri
         configs = ConfigStore.shared.loadAll()
         subscriptions = ConfigStore.shared.loadSubscriptions()
-        if let sel = selectedId, !configs.contains(where: { $0.id == sel }) {
-            selectedId = configs.first?.id
+        if !configs.contains(where: { $0.id == selectedId }) {
+            let equivalent = configs.first { $0.rawUri == saved }
+            if smartMode == .manual && equivalent == nil {
+                if selectedId != nil { selectionWarning = "Выбранная точка удалена. Выбери другую." }
+                selectedId = nil
+            } else {
+                selectedId = equivalent?.id ?? configs.first?.id
+            }
         }
-        if selectedId == nil {
-            selectedId = configs.first?.id
+        guard !old.isEmpty, Set(old.map(\.rawUri)) != Set(configs.map(\.rawUri)) else { return }
+        pendingSync = true
+        Task { await synchronizeProfiles() }
+    }
+
+    private func synchronizeProfiles() async {
+        while connectionIsChanging {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        guard pendingSync else { return }
+        pendingSync = false
+        guard vpn.state.canDisconnect else { return }
+        guard !configs.isEmpty, smartMode != .manual || selectedConfig != nil else {
+            vpn.disconnect()
+            return
+        }
+        let current = vpn.state == .on || vpn.sessionMode == nil ? activeConfig?.id : nil
+        preserveExit = current != nil && smartMode != .manual
+        isApplyingConnectionSettings = true
+        defer {
+            isApplyingConnectionSettings = false
+            preserveExit = false
+        }
+        if !(await vpn.reconnect(rankedConfigId: current ?? rankedConfigId, profilesChanged: true)) {
+            if vpn.state.canDisconnect { vpn.disconnect() }
+            importError = "Не удалось обновить туннель. Проверь состояние VPN и подключись снова."
         }
     }
 
@@ -130,7 +164,7 @@ final class AppState: ObservableObject {
         guard let token else { return }
 
         let mode = vpn.sessionMode.flatMap(SmartMode.init(rawValue:)) ?? smartMode
-        let keepCurrent = vpn.sessionMode == nil
+        let keepCurrent = vpn.sessionMode == nil || preserveExit
         let interval: Duration = switch mode {
         case .auto: .seconds(10)
         case .speed: .seconds(8)
@@ -138,6 +172,13 @@ final class AppState: ObservableObject {
         }
         stats.start(secret: token)
         healthTask = Task { [weak self, engine] in
+            if self?.vpn.sessionMode == nil, let route = await self?.stats.route(),
+               let self, self.monitoredToken == token,
+               Set(route.points) != Set(self.configs.map(\.outboundTag)) {
+                self.pendingSync = true
+                Task { await self.synchronizeProfiles() }
+                return
+            }
             await engine.run(token: token, interval: interval, keepCurrent: keepCurrent) { [weak self] healthy in
                 guard let self, self.monitoredToken == token else { return }
                 self.vpn.reportHealth(healthy, for: token)
@@ -147,11 +188,21 @@ final class AppState: ObservableObject {
     }
 
     @Published private var measuredPings: [String: Int] = [:]
+    @Published private var measuredAt: [String: Date] = [:]
+    func checkedAt(_ tag: String) -> Date? {
+        let local = pingToken == vpn.clashAPIToken ? measuredAt[tag] : nil
+        return [local, stats.checkedAt[tag]].compactMap { $0 }.max()
+    }
+
     private var pingToken: String?
 
     var pings: [String: Int] {
         guard pingToken == vpn.clashAPIToken, !connectionIsChanging else { return stats.delays }
-        return measuredPings.merging(stats.delays) { _, live in live }
+        var values = measuredPings
+        for (tag, date) in stats.checkedAt where date >= (measuredAt[tag] ?? .distantPast) {
+            values[tag] = stats.delays[tag]
+        }
+        return values
     }
 
     var canMeasurePings: Bool { !configs.isEmpty && !connectionIsChanging }
@@ -169,28 +220,36 @@ final class AppState: ObservableObject {
         if pingToken != token {
             pingToken = token
             measuredPings = [:]
+            measuredAt = [:]
         }
         var seen = Set<String>()
         let points = configs.filter { seen.insert($0.outboundTag).inserted }
         for start in stride(from: 0, to: points.count, by: 8) {
             guard !Task.isCancelled, token == vpn.clashAPIToken, !connectionIsChanging else { return }
-            await withTaskGroup(of: (String, Int?).self) { group in
+            await withTaskGroup(of: (String, ClashMonitor.Probe).self) { group in
                 for point in points[start..<min(start + 8, points.count)] {
                     group.addTask { [stats] in
                         let tag = point.outboundTag
-                        if token != nil { return (tag, await stats.measureDelay(tag)) }
-                        switch point.protocolLabel {
-                        case "WireGuard", "Hysteria2", "TUIC": return (tag, nil)
-                        default: return (tag, await LatencyProbe.measure(host: point.server, port: point.port))
+                        if token != nil { return (tag, await stats.probeOutbound(tag)) }
+                        if ["WireGuard", "Hysteria2", "TUIC"].contains(point.protocolLabel)
+                            || point.rawUri.lowercased().hasPrefix("naive+quic://") {
+                            return (tag, .unavailable)
                         }
+                        let delay = await LatencyProbe.measure(host: point.server, port: point.port)
+                        return (tag, delay.map(ClashMonitor.Probe.reachable) ?? .failed)
                     }
                 }
-                for await (tag, delay) in group {
+                for await (tag, result) in group {
                     guard !Task.isCancelled, token == vpn.clashAPIToken, !connectionIsChanging else {
                         group.cancelAll()
                         return
                     }
-                    measuredPings[tag] = delay
+                    switch result {
+                    case .reachable(let delay): measuredPings[tag] = delay
+                    case .failed: measuredPings[tag] = nil
+                    case .unavailable: continue
+                    }
+                    measuredAt[tag] = Date()
                 }
             }
         }
@@ -268,6 +327,10 @@ final class AppState: ObservableObject {
         } catch is CancellationError {
             return false
         } catch {
+            if let source = subscriptions.first(where: { $0.url == url }) {
+                ConfigStore.shared.recordFailure(id: source.id, reason: error.localizedDescription)
+                reload()
+            }
             importError = error.localizedDescription
             return false
         }
@@ -285,14 +348,16 @@ final class AppState: ObservableObject {
             showToast("Подписка «\(subscription.name)» обновлена")
         } catch {
             if subscriptions.contains(where: { $0.id == subscription.id }) {
+                ConfigStore.shared.recordFailure(id: subscription.id, reason: error.localizedDescription)
+                reload()
                 importError = error.localizedDescription
             }
         }
     }
 
-    func refreshSubscriptions() async {
+    func refreshSubscriptions(dueOnly: Bool = false) async {
         guard !isRefreshingSubscriptions else { return }
-        let sources = ConfigStore.shared.loadSubscriptions()
+        let sources = subscriptions.filter { !dueOnly || $0.nextRefresh <= Date() }
         guard !sources.isEmpty else { return }
 
         isRefreshingSubscriptions = true
@@ -302,14 +367,16 @@ final class AppState: ObservableObject {
             guard subscriptions.contains(where: { $0.id == source.id }) else { continue }
             do {
                 _ = try await ConfigStore.shared.refreshSubscription(url: source.url, existingOnly: true)
+                reload()
             } catch {
                 if subscriptions.contains(where: { $0.id == source.id }) {
+                    ConfigStore.shared.recordFailure(id: source.id, reason: error.localizedDescription)
                     failures.append("\(source.name): \(error.localizedDescription)")
                 }
             }
         }
         reload()
-        importError = failures.isEmpty ? nil : failures.joined(separator: "\n")
+        if !dueOnly { importError = failures.isEmpty ? nil : failures.joined(separator: "\n") }
     }
 
     func delete(_ config: ConfigStore.StoredConfig) {
@@ -332,7 +399,7 @@ final class AppState: ObservableObject {
         guard !isApplyingConnectionSettings else { return false }
         return switch vpn.state {
         case .connecting, .disconnecting: false
-        case .off, .error: selectedConfig != nil
+        case .off, .error: smartMode == .manual ? selectedConfig != nil : !configs.isEmpty
         case .verifying, .on, .degraded: true
         }
     }
@@ -346,6 +413,7 @@ final class AppState: ObservableObject {
     func selectPoint(_ id: String) async {
         guard canChangeConnectionSettings, configs.contains(where: { $0.id == id }) else { return }
         let previous = selectedId
+        selectionWarning = nil
         selectedId = id
         guard smartMode == .manual, vpn.state.canDisconnect, activeConfig?.id != id else { return }
         if !(await applyConnectionSettings()) {
@@ -357,6 +425,14 @@ final class AppState: ObservableObject {
     func changeMode(_ mode: SmartMode) async {
         guard canChangeConnectionSettings, mode != smartMode else { return }
         let previous = smartMode
+        if mode == .manual && selectedConfig == nil && vpn.state.canDisconnect {
+            showToast("Сначала выбери точку")
+            return
+        }
+        if mode != .manual {
+            selectionWarning = nil
+            if selectedConfig == nil { selectedId = configs.first?.id }
+        }
         smartMode = mode
         if vpn.state.canDisconnect, !(await applyConnectionSettings()) { smartMode = previous }
     }

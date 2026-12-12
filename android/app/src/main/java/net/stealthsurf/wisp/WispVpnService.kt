@@ -41,6 +41,7 @@ internal data class VpnState(
     val status: VpnStatus = VpnStatus.OFF,
     val point: ConfigInfo? = null,
     val progress: String? = null,
+    val measuredAt: Map<String, Long> = emptyMap(),
     val pings: Map<String, Int?> = emptyMap(),
     val probeProgress: ProbeProgress? = null,
     val upload: Long = 0,
@@ -90,6 +91,10 @@ class WispVpnService : VpnService() {
         val action = intent?.action
         if (action == STOP) {
             disconnect()
+            return START_NOT_STICKY
+        }
+        if (action == RELOAD && (!mutableState.value.status.running || mutableState.value.status == VpnStatus.STOPPING)) {
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val initiated = action == START || action == RELOAD
@@ -195,9 +200,12 @@ class WispVpnService : VpnService() {
         val settings = uiPreferences()
         val nodes = withContext(Dispatchers.IO) { ProfileStore.load(this@WispVpnService).points }
         if (nodes.isEmpty()) throw TunnelSettingsException("Добавь точку или подписку")
-        val selected = nodes.firstOrNull { it.id == settings.getString("selected-point", null) } ?: nodes.first()
         val mode = settings.getString("mode", "auto") ?: "auto"
         val ranked = mode != "manual" && nodes.size > 1
+        val saved = settings.getString("selected-point", null)
+        val selected = nodes.firstOrNull { ranked && it.id == previousPoint }
+            ?: nodes.firstOrNull { it.id == saved }
+            ?: if (mode == "manual") throw TunnelSettingsException(SubscriptionUpdates.MISSING) else nodes.first()
         val platform = AndroidTunnel(this)
         val secret = UUID.randomUUID().toString()
         val port = withContext(Dispatchers.IO) {
@@ -357,7 +365,9 @@ class WispVpnService : VpnService() {
                         mutableState.update {
                             val pings = if (result == ClashClient.PointProbe.Unavailable || tag == active?.id) it.pings
                                 else it.pings + (tag to (result as? ClashClient.PointProbe.Reachable)?.milliseconds)
-                            it.copy(pings = pings, probeProgress = ProbeProgress(completed, nodes.size))
+                            it.copy(pings = pings,
+                                measuredAt = if (pings === it.pings) it.measuredAt else it.measuredAt + (tag to System.currentTimeMillis()),
+                                probeProgress = ProbeProgress(completed, nodes.size))
                         }
                     }
                     if (platform.networkKey() == scanNetwork && active != null) {
@@ -380,7 +390,7 @@ class WispVpnService : VpnService() {
                     preferred = active?.id
                     active = null
                     workingSince = 0
-                    mutableState.update { it.copy(pings = emptyMap()) }
+                    mutableState.update { it.copy(pings = emptyMap(), measuredAt = emptyMap()) }
                 }
                 if (observedNetwork == null) {
                     publish(ticket, VpnStatus.RECOVERING, lastGood, "Ждём Wi-Fi или мобильную сеть")
@@ -398,7 +408,8 @@ class WispVpnService : VpnService() {
                             ratings.reward(network, previouslyActive.id)
                             rewarded = true
                         }
-                        mutableState.update { it.copy(pings = it.pings + (previouslyActive.id to elapsed)) }
+                        mutableState.update { it.copy(pings = it.pings + (previouslyActive.id to elapsed),
+                            measuredAt = it.measuredAt + (previouslyActive.id to System.currentTimeMillis())) }
                         publish(ticket, VpnStatus.CONNECTED, previouslyActive)
                         if (now >= nextScan) {
                             scanPoints()
@@ -432,7 +443,8 @@ class WispVpnService : VpnService() {
                     }
                     val elapsed = verify(point)
                     if (platform.networkKey() != network) break
-                    mutableState.update { it.copy(pings = it.pings + (tag to elapsed)) }
+                    mutableState.update { it.copy(pings = it.pings + (tag to elapsed),
+                            measuredAt = it.measuredAt + (tag to System.currentTimeMillis())) }
                     if (elapsed == null) {
                         failed.add(tag)
                         continue
