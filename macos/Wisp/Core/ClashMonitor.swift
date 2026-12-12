@@ -7,6 +7,7 @@ final class ClashMonitor: ObservableObject {
     struct Route {
         let active: String
         let selectable: [String]
+        let points: [String]
         let isLegacyAutomatic: Bool
     }
 
@@ -76,8 +77,13 @@ final class ClashMonitor: ObservableObject {
         let active = group ? proxies[final]?["now"] as? String : final
         guard let active, active != "direct", active != "block", proxies[active] != nil else { return nil }
         let members = ranked ? proxies[final]?["all"] as? [String] ?? [] : []
+        let advertised = proxies["GLOBAL"]?["all"] as? [String] ?? members + [active]
+        let points = advertised.filter { tag in
+            guard tag != "GLOBAL", tag != "direct", tag != "block", let proxy = proxies[tag] else { return false }
+            return proxy["all"] == nil
+        }
         if activeTag != active { activeTag = active }
-        return Route(active: active, selectable: members, isLegacyAutomatic: final == "wisp-auto")
+        return Route(active: active, selectable: members, points: points, isLegacyAutomatic: final == "wisp-auto")
     }
 
     func select(_ tag: String) async -> Bool {
@@ -112,14 +118,21 @@ final class ClashMonitor: ObservableObject {
     }
 
     func measureDelay(_ tag: String) async -> Int? {
-        guard let secret else { return nil }
-        for target in Self.probeURLs {
-            guard isCurrent(secret) else { return nil }
-            if case .reachable(let delay) = await checkOutbound(tag, target: target), isCurrent(secret) {
-                return delay
-            }
-        }
+        if case .reachable(let delay) = await probeOutbound(tag) { return delay }
         return nil
+    }
+
+    func probeOutbound(_ tag: String, while isValid: () -> Bool = { true }) async -> Probe {
+        guard let secret else { return .unavailable }
+        var uncertain = false
+        for target in Self.probeURLs {
+            guard isCurrent(secret), isValid() else { return .unavailable }
+            let result = await checkOutbound(tag, target: target)
+            guard isCurrent(secret), isValid() else { return .unavailable }
+            if case .reachable = result { return result }
+            if result == .unavailable { uncertain = true }
+        }
+        return uncertain ? .unavailable : .failed
     }
 
     private func checkTraffic(_ url: URL) async -> Bool {
@@ -141,7 +154,7 @@ final class ClashMonitor: ObservableObject {
         return .reachable(delay)
     }
 
-    private func isCurrent(_ token: String) -> Bool { !Task.isCancelled && secret == token }
+    func isCurrent(_ token: String) -> Bool { !Task.isCancelled && secret == token }
 
     private func request(_ url: URL, timeout: TimeInterval = 2, body: Data? = nil) async -> (Data, Int)? {
         guard let secret else { return nil }

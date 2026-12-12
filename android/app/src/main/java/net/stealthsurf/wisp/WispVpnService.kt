@@ -1,0 +1,479 @@
+package net.stealthsurf.wisp
+
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.VpnService
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import io.nekohasekai.libbox.CommandServer
+import io.nekohasekai.libbox.CommandServerHandler
+import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.OverrideOptions
+import io.nekohasekai.libbox.SetupOptions
+import io.nekohasekai.libbox.SystemProxyStatus
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONObject
+import uniffi.wisp_core.ConfigInfo
+import uniffi.wisp_core.singboxSmartConfig
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.UUID
+
+internal enum class VpnStatus(val title: String, val running: Boolean = true) {
+    OFF("VPN отключён", false),
+    STARTING("Подключаем VPN"),
+    SEARCHING("Ищем рабочую точку"),
+    CONNECTED("VPN подключён"),
+    RECOVERING("Восстанавливаем соединение"),
+    STOPPING("Отключаем VPN"),
+    ERROR("Ошибка подключения", false),
+}
+
+internal data class VpnState(
+    val status: VpnStatus = VpnStatus.OFF,
+    val point: ConfigInfo? = null,
+    val progress: String? = null,
+    val pings: Map<String, Int?> = emptyMap(),
+    val probeProgress: ProbeProgress? = null,
+    val upload: Long = 0,
+    val download: Long = 0,
+    val connectedSince: Long? = null,
+)
+
+class WispVpnService : VpnService() {
+    companion object {
+        const val STOP = "wisp.vpn.STOP"
+        internal const val NOTIFY_POINT_SWITCH = "notify-point-switch"
+        private const val START = "wisp.vpn.START"
+        private const val RELOAD = "wisp.vpn.RELOAD"
+        private const val REQUESTED = "vpn-requested"
+        private const val TAG = "WispVpn"
+        private const val HOUR = 60 * 60 * 1000L
+        private val mutableState = MutableStateFlow(VpnState())
+        internal val state = mutableState.asStateFlow()
+        private val checkRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        private var boxDirectory: File? = null
+
+        internal fun start(context: Context) = context.startForegroundService(
+            Intent(context, WispVpnService::class.java).setAction(START),
+        )
+
+        internal fun stop(context: Context) = context.startService(
+            Intent(context, WispVpnService::class.java).setAction(STOP),
+        )
+
+        internal fun reload(context: Context) {
+            if (!state.value.status.running || state.value.status == VpnStatus.STOPPING) return
+            context.startService(Intent(context, WispVpnService::class.java).setAction(RELOAD))
+        }
+
+        internal fun checkPoints() {
+            checkRequests.tryEmit(Unit)
+        }
+    }
+
+    private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var operation: Job? = null
+    private var epoch = 0
+    private val notifications get() = getSystemService(NotificationManager::class.java)
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val settings = uiPreferences()
+        val action = intent?.action
+        if (action == STOP) {
+            disconnect()
+            return START_NOT_STICKY
+        }
+        val initiated = action == START || action == RELOAD
+        val restore = settings.getBoolean(REQUESTED, false) || Build.VERSION.SDK_INT >= 29 && isAlwaysOn
+        if (!initiated && !restore) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (prepare(this) != null) {
+            stopWithError("Android больше не разрешает запуск VPN")
+            return START_NOT_STICKY
+        }
+
+        val initial = VpnState(VpnStatus.STARTING)
+        try {
+            val notice = WispNotifications.ongoing(this, initial.status, null)
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(WispNotifications.VPN_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+            } else {
+                startForeground(WispNotifications.VPN_ID, notice)
+            }
+        } catch (_: RuntimeException) {
+            stopWithError("Android отклонил запуск VPN в фоне")
+            return START_NOT_STICKY
+        }
+        settings.edit().putBoolean(REQUESTED, true).apply()
+        val previousPoint = mutableState.value.point?.id.takeIf { action == RELOAD }
+        val ticket = ++epoch
+        mutableState.value = initial
+        replaceOperation {
+            try {
+                runTunnel(ticket, previousPoint)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "VPN startup or runtime failure: ${failure.javaClass.simpleName}")
+                if (ticket == epoch) {
+                    val message = if (failure is TunnelSettingsException) failure.message.orEmpty()
+                        else "Проверь точки и попробуй подключиться снова"
+                    stopWithError(message)
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun replaceOperation(block: suspend () -> Unit) {
+        val previous = operation
+        previous?.cancel()
+        operation = lifecycleScope.launch {
+            withContext(NonCancellable) { previous?.join() }
+            ensureActive()
+            block()
+        }
+    }
+
+    private fun disconnect() {
+        uiPreferences().edit().putBoolean(REQUESTED, false).apply()
+        ++epoch
+        if (mutableState.value.status.running) mutableState.value = VpnState(VpnStatus.STOPPING)
+        replaceOperation {
+            mutableState.value = VpnState()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun stopWithError(message: String) {
+        uiPreferences().edit().putBoolean(REQUESTED, false).apply()
+        ++epoch
+        operation?.cancel()
+        mutableState.value = VpnState(VpnStatus.ERROR, progress = message)
+        WispNotifications.event(this, VpnStatus.ERROR.title, message)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onRevoke() {
+        lifecycleScope.launch { disconnect() }
+    }
+
+    override fun onDestroy() {
+        ++epoch
+        lifecycleScope.cancel()
+        if (mutableState.value.status.running) mutableState.value = VpnState()
+        super.onDestroy()
+    }
+
+    private fun publish(ticket: Int, status: VpnStatus, point: ConfigInfo?, message: String? = null) {
+        if (epoch != ticket) return
+        val old = mutableState.value
+        if (old.status == status && old.point?.id == point?.id && old.progress == message) return
+        mutableState.update {
+            val connectedSince = it.connectedSince ?: SystemClock.elapsedRealtime().takeIf { status == VpnStatus.CONNECTED }
+            it.copy(status = status, point = point, progress = message, connectedSince = connectedSince)
+        }
+        if (old.status != status || old.point?.id != point?.id) {
+            notifications.notify(WispNotifications.VPN_ID, WispNotifications.ongoing(this, status, point?.name))
+        }
+    }
+
+    private suspend fun runTunnel(ticket: Int, previousPoint: String?) {
+        val settings = uiPreferences()
+        val nodes = withContext(Dispatchers.IO) { ProfileStore.load(this@WispVpnService).points }
+        if (nodes.isEmpty()) throw TunnelSettingsException("Добавь точку или подписку")
+        val selected = nodes.firstOrNull { it.id == settings.getString("selected-point", null) } ?: nodes.first()
+        val mode = settings.getString("mode", "auto") ?: "auto"
+        val ranked = mode != "manual" && nodes.size > 1
+        val platform = AndroidTunnel(this)
+        val secret = UUID.randomUUID().toString()
+        val port = withContext(Dispatchers.IO) {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        }
+        val clash = ClashClient(port, secret)
+        var server: CommandServer? = null
+        try {
+            withContext(Dispatchers.IO) {
+                val direct = domainList(settings.getString("direct-domains", "").orEmpty())
+                val proxy = domainList(settings.getString("proxy-domains", "").orEmpty()) + ClashClient.probes.map { it.host }
+                val generated = try {
+                    singboxSmartConfig(nodes.map { it.rawUri }, selected.rawUri, if (ranked) "ranked" else "manual", direct, proxy, "")
+                } catch (_: Exception) {
+                    throw TunnelSettingsException("Проверь адреса в правилах маршрутизации и формат точек")
+                }
+                val config = JSONObject(generated)
+                config.getJSONArray("inbounds").getJSONObject(0).apply {
+                    remove("interface_name")
+                    put("mtu", 1500)
+                }
+                config.getJSONObject("experimental").getJSONObject("clash_api").apply {
+                    put("external_controller", "127.0.0.1:$port")
+                    put("secret", secret)
+                }
+
+                val directory = setupBox()
+                val native = Libbox.newCommandServer(commandHandler(), platform)
+                server = native
+                try {
+                    native.startOrReloadService(config.toString(), OverrideOptions())
+                } finally {
+                    // libbox briefly writes its config snapshot into the private cache directory.
+                    File(directory, "configuration.json").delete()
+                }
+            }
+            coroutineScope {
+                launch {
+                    while (isActive) {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                clash.readTraffic { up, down ->
+                                    mutableState.update { it.copy(upload = up, download = down) }
+                                }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            mutableState.update { it.copy(upload = 0, download = 0) }
+                        }
+                        delay(1_000)
+                    }
+                }
+                monitor(ticket, nodes, selected, ranked, mode, previousPoint, platform, clash)
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                server?.let {
+                    runCatching { it.closeService() }
+                    runCatching { it.close() }
+                }
+                runCatching { platform.close() }
+            }
+        }
+    }
+
+    private fun setupBox(): File {
+        boxDirectory?.let { return it }
+        val directory = File(cacheDir, "sing-box").apply { mkdirs() }
+        Libbox.setup(SetupOptions().apply {
+            basePath = directory.path
+            workingPath = directory.path
+            tempPath = directory.path
+            logMaxLines = 30
+            fixAndroidStack = true
+            oomKillerDisabled = true
+            crashReportSource = "wisp"
+        })
+        boxDirectory = directory
+        return directory
+    }
+
+    private fun commandHandler() = object : CommandServerHandler {
+        override fun serviceStop() = Unit
+        override fun serviceReload() = Unit
+        override fun getSystemProxyStatus() = SystemProxyStatus()
+        override fun setSystemProxyEnabled(enabled: Boolean) = Unit
+        override fun triggerNativeCrash() = Unit
+        override fun writeDebugMessage(message: String) = Unit
+        override fun connectSSHAgent(): Int = error("SSH agent is unavailable")
+    }
+
+    private suspend fun monitor(
+        ticket: Int,
+        nodes: List<ConfigInfo>,
+        selected: ConfigInfo,
+        ranked: Boolean,
+        mode: String,
+        previousPoint: String?,
+        platform: AndroidTunnel,
+        clash: ClashClient,
+    ): Unit = coroutineScope {
+        val interval = when (mode) {
+            "speed" -> 8_000L
+            "stability", "manual" -> 20_000L
+            else -> 10_000L
+        }
+        val ratings = PointRatings(this@WispVpnService)
+        val byId = nodes.associateBy { it.id }
+        var active: ConfigInfo? = null
+        var routeTag = selected.id
+        var preferred = previousPoint
+        var network = platform.networkKey()
+        var workingSince = 0L
+        var rewarded = false
+        var lostNotified = false
+        var lastGood: ConfigInfo? = null
+        var nextScan = SystemClock.elapsedRealtime() + HOUR
+        var scan: Job? = null
+
+        suspend fun verify(point: ConfigInfo): Int? {
+            repeat(2) { attempt ->
+                val result = withContext(Dispatchers.IO) {
+                    platform.vpnNetwork()?.let(clash::verifiedDelay)
+                }
+                if (result != null || platform.networkKey() != network) return result
+                if (attempt == 0) {
+                    publish(ticket, if (lastGood == null) VpnStatus.SEARCHING else VpnStatus.RECOVERING, point, "Повторяем проверку")
+                    delay(1_000)
+                }
+            }
+            return null
+        }
+
+        fun scanPoints() {
+            val scanNetwork = network ?: return
+            if (active == null || scan?.isActive == true) return
+            scan = launch {
+                val passing = mutableSetOf<String>()
+                val failing = mutableSetOf<String>()
+                var completed = 0
+                mutableState.update { it.copy(probeProgress = ProbeProgress(0, nodes.size)) }
+                try {
+                    probePoints(nodes, parallelism = 10) { point ->
+                        point.id to clash.probePoint(point.id)
+                    }.collect { (tag, result) ->
+                        if (epoch != ticket || platform.networkKey() != scanNetwork || active == null) {
+                            currentCoroutineContext().cancel()
+                            return@collect
+                        }
+                        when (result) {
+                            is ClashClient.PointProbe.Reachable -> passing += tag
+                            ClashClient.PointProbe.Failed -> failing += tag
+                            ClashClient.PointProbe.Unavailable -> Unit
+                        }
+                        completed++
+                        mutableState.update {
+                            val pings = if (result == ClashClient.PointProbe.Unavailable || tag == active?.id) it.pings
+                                else it.pings + (tag to (result as? ClashClient.PointProbe.Reachable)?.milliseconds)
+                            it.copy(pings = pings, probeProgress = ProbeProgress(completed, nodes.size))
+                        }
+                    }
+                    if (platform.networkKey() == scanNetwork && active != null) {
+                        ratings.recordPass(scanNetwork, passing, failing, background = true)
+                    }
+                } finally {
+                    if (epoch == ticket) mutableState.update { it.copy(probeProgress = null) }
+                }
+            }
+        }
+
+        launch { checkRequests.collect { scanPoints() } }
+
+        try {
+            while (isActive) {
+                val observedNetwork = platform.networkKey()
+                if (network != observedNetwork) {
+                    scan?.cancel()
+                    network = observedNetwork
+                    preferred = active?.id
+                    active = null
+                    workingSince = 0
+                    mutableState.update { it.copy(pings = emptyMap()) }
+                }
+                if (observedNetwork == null) {
+                    publish(ticket, VpnStatus.RECOVERING, lastGood, "Ждём Wi-Fi или мобильную сеть")
+                    delay(1_000)
+                    continue
+                }
+
+                val previouslyActive = active
+                if (previouslyActive != null) {
+                    val elapsed = verify(previouslyActive)
+                    if (platform.networkKey() != network) continue
+                    if (elapsed != null) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (!rewarded && now - workingSince >= 60_000) {
+                            ratings.reward(network, previouslyActive.id)
+                            rewarded = true
+                        }
+                        mutableState.update { it.copy(pings = it.pings + (previouslyActive.id to elapsed)) }
+                        publish(ticket, VpnStatus.CONNECTED, previouslyActive)
+                        if (now >= nextScan) {
+                            scanPoints()
+                            nextScan = now + HOUR
+                        }
+                        delay(interval)
+                        continue
+                    }
+                    scan?.cancel()
+                    active = null
+                    workingSince = 0
+                }
+
+                val ordered = if (ranked) ratings.order(nodes.map { it.id }, network) else listOf(selected.id)
+                val first = preferred?.takeIf { it in ordered }
+                preferred = null
+                val candidates = when {
+                    first != null -> listOf(first) + (ordered - first)
+                    previouslyActive != null -> (ordered - previouslyActive.id) + previouslyActive.id
+                    else -> ordered
+                }
+                val failed = linkedSetOf<String>()
+                for ((index, tag) in candidates.withIndex()) {
+                    if (platform.networkKey() != network) break
+                    val point = byId.getValue(tag)
+                    val progress = if (ranked) "Точка ${index + 1} из ${candidates.size}" else "Проверяем трафик"
+                    publish(ticket, if (lastGood == null) VpnStatus.SEARCHING else VpnStatus.RECOVERING, point, progress)
+                    if (routeTag != tag) {
+                        if (!withContext(Dispatchers.IO) { clash.select(tag) }) continue
+                        routeTag = tag
+                    }
+                    val elapsed = verify(point)
+                    if (platform.networkKey() != network) break
+                    mutableState.update { it.copy(pings = it.pings + (tag to elapsed)) }
+                    if (elapsed == null) {
+                        failed.add(tag)
+                        continue
+                    }
+                    val old = lastGood
+                    active = point
+                    lastGood = point
+                    workingSince = SystemClock.elapsedRealtime()
+                    ratings.recordPass(network, setOf(tag), failed)
+                    publish(ticket, VpnStatus.CONNECTED, point)
+                    when {
+                        old != null && old.id != tag -> {
+                            if (uiPreferences().getBoolean(NOTIFY_POINT_SWITCH, true)) {
+                                WispNotifications.event(this@WispVpnService, "VPN сменил точку", point.name)
+                            }
+                        }
+                        lostNotified -> WispNotifications.event(this@WispVpnService, "VPN снова подключён", point.name)
+                    }
+                    lostNotified = false
+                    break
+                }
+
+                if (platform.networkKey() != network) continue
+                if (active == null) {
+                    ratings.recordPass(network, emptySet(), failed)
+                    publish(ticket, VpnStatus.RECOVERING, lastGood, "Ждём рабочее соединение")
+                    if (!lostNotified) {
+                        WispNotifications.event(this@WispVpnService, "VPN ищет соединение", "Wisp продолжит попытки автоматически")
+                        lostNotified = true
+                    }
+                    delay(5_000)
+                } else {
+                    delay(interval)
+                }
+            }
+        } finally {
+            scan?.cancel()
+        }
+    }
+
+    private class TunnelSettingsException(message: String) : Exception(message)
+}
+
+internal fun domainList(value: String) = value.split(Regex("[,;\\s]+")).map(String::trim).filter(String::isNotEmpty)

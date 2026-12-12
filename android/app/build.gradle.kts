@@ -6,15 +6,42 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+if (file("google-services.json").isFile) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 val rustRoot = rootProject.projectDir.parentFile
 val generatedKotlin = layout.buildDirectory.dir("generated/source/uniffi/main")
 val rustJniLibs = layout.buildDirectory.dir("generated/jniLibs")
+val singBoxAar = layout.buildDirectory.file("generated/libbox/libbox.aar")
+val licenseAssets = layout.buildDirectory.dir("generated/licenseAssets")
+
+val buildSingBox by tasks.registering(Exec::class) {
+    workingDir(rustRoot)
+    inputs.file(rustRoot.resolve("scripts/build-android-libbox.sh"))
+    inputs.property("ndk", providers.environmentVariable("ANDROID_NDK_HOME").orElse(""))
+    outputs.file(singBoxAar)
+    commandLine("bash", "scripts/build-android-libbox.sh", singBoxAar.get().asFile.absolutePath)
+}
+
+val copyLicenses by tasks.registering(Sync::class) {
+    dependsOn(buildSingBox)
+    into(licenseAssets)
+    into("licenses") {
+        from(rustRoot.resolve("LICENSE")) { rename { "wisp.txt" } }
+        from(rustRoot.resolve("vendor/sing-box/LICENSE")) { rename { "sing-box.txt" } }
+    }
+}
 
 val buildRustCore by tasks.registering {
     val targets = mapOf(
         "arm64-v8a" to "aarch64-linux-android",
         "x86_64" to "x86_64-linux-android"
     )
+    inputs.files(fileTree(rustRoot.resolve("core")) {
+        include("src/**", "Cargo.toml", "Cargo.lock", "uniffi.toml")
+    })
+    inputs.property("ndk", providers.environmentVariable("ANDROID_NDK_HOME").orElse(""))
     outputs.dir(generatedKotlin)
     outputs.dir(rustJniLibs)
     doLast {
@@ -25,7 +52,7 @@ val buildRustCore by tasks.registering {
         val bindgen = System.getenv("UNIFFI_BINDGEN") ?: "uniffi-bindgen"
         targets.forEach { (abi, target) ->
             val clangTriple = if (abi == "arm64-v8a") "aarch64-linux-android" else "x86_64-linux-android"
-            val cc = toolchain.resolve("${clangTriple}24-clang").absolutePath
+            val cc = toolchain.resolve("${clangTriple}26-clang").absolutePath
             exec {
                 workingDir(rustRoot)
                 environment("CC_$target", cc)
@@ -47,15 +74,18 @@ val buildRustCore by tasks.registering {
 android {
     namespace = "net.stealthsurf.wisp"
     compileSdk = 36
+    buildToolsVersion = "36.0.0"
     defaultConfig {
-        applicationId = "net.stealthsurf.wisp"
+        applicationId = "com.denisdudyrew.wisp"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
+        targetSdk = 36
+        versionCode = 5
         versionName = rootProject.file("../Version.xcconfig").readText().substringAfter('=').trim()
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     sourceSets["main"].java.srcDir(generatedKotlin)
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
+    sourceSets["main"].assets.srcDir(licenseAssets)
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -70,15 +100,16 @@ kotlin {
 }
 
 dependencies {
+    implementation(files(singBoxAar).builtBy(buildSingBox))
     implementation("androidx.activity:activity-compose:1.12.0")
     implementation("androidx.compose.material3:material3:1.4.0")
     implementation("androidx.compose.animation:animation:1.9.4")
     implementation("androidx.compose.ui:ui:1.9.4")
     implementation("androidx.compose.ui:ui-tooling-preview:1.9.4")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
-    implementation("androidx.datastore:datastore-preferences:1.1.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("com.google.firebase:firebase-messaging:25.0.1")
     implementation("net.java.dev.jna:jna:5.17.0@aar")
     debugImplementation("androidx.compose.ui:ui-tooling:1.9.4")
 }
 
-tasks.named("preBuild").configure { dependsOn(buildRustCore) }
+tasks.named("preBuild").configure { dependsOn(buildRustCore, buildSingBox, copyLicenses) }
