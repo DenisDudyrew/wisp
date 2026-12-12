@@ -7,7 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,6 +26,22 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+// Use only explicit provider labels. Never send endpoints to a geolocation service.
+private val countries by lazy {
+    Locale.getISOCountries().flatMap { code ->
+        val country = Locale.Builder().setRegion(code).build()
+        listOf(code, country.getDisplayCountry(Locale.ENGLISH), country.getDisplayCountry(Locale.forLanguageTag("ru")))
+            .map { it.lowercase(Locale.ROOT) to code }
+    }.toMap()
+}
+
+internal fun exitName(name: String): String {
+    if (name.codePoints().anyMatch { it in 0x1F1E6..0x1F1FF }) return name
+    val label = name.split(Regex("""\s*[|·,/–—]\s*|\s+-\s+"""), limit = 2).first().trim(' ', '[', ']')
+    val code = countries[label.lowercase(Locale.ROOT)] ?: return name
+    return code.map { String(Character.toChars(0x1F1E6 + (it - 'A'))) }.joinToString("") + " " + name
+}
+
 @Composable
 internal fun PointRow(
     point: ConfigInfo,
@@ -33,19 +50,21 @@ internal fun PointRow(
     checking: Boolean,
     enabled: Boolean,
     ping: Int?,
+    measuredAt: Long?,
     choose: () -> Unit,
     delete: (() -> Unit)?,
 ) {
+    var detailed by rememberSaveable(point.id) { mutableStateOf(false) }
     OutlinedCard(
         onClick = choose,
         modifier = Modifier.fillMaxWidth().semantics { this.selected = selected },
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.outlinedCardColors(
-            containerColor = if (selected) Lime.acid.copy(alpha = .08f) else Color.Transparent,
+            containerColor = if (active) Lime.acid.copy(alpha = .08f) else Color.Transparent,
         ),
         border = BorderStroke(
-            1.dp, if (selected) Lime.acid.copy(alpha = .5f) else if (active) Lime.chipBorder else Lime.line,
+            1.dp, if (active) Lime.acid.copy(alpha = .5f) else Lime.line,
         ),
     ) {
         Row(
@@ -53,22 +72,31 @@ internal fun PointRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            ProtocolTile(point.protocol, selected)
+            ProtocolTile(point.protocol, active)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        point.name, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold,
+                        remember(point.name) { exitName(point.name) }, modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleSmall, color = Lime.text, maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Latency(ping)
-                    if (selected) Box(Modifier.size(7.dp).background(Lime.acid, CircleShape))
+                    Latency(ping, measuredAt != null)
+                    if (selected) Text("✓", color = Lime.textMuted, modifier = Modifier.semantics { contentDescription = "Ручной выбор" })
                 }
-                val endpoint = if (':' in point.server && !point.server.startsWith("[")) "[${point.server}]" else point.server
                 Text(
-                    "${point.protocol} · $endpoint:${point.port}", color = Lime.textMuted,
-                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    point.protocol + if (detailed) "  ▴" else "  ▾", color = Lime.textMuted,
+                    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Подробности точки") { detailed = !detailed }.padding(vertical = 5.dp),
+                    style = MaterialTheme.typography.bodySmall,
                 )
+                if (detailed) {
+                    val endpoint = if (':' in point.server && !point.server.startsWith("[")) "[${point.server}]" else point.server
+                    val transport = remember(point) {
+                        org.json.JSONObject(point.singboxOutbound).optJSONObject("transport")?.optString("type")
+                            ?: if (TcpEndpoint.forPoint(point) == null) "UDP" else "TCP"
+                    }
+                    MetadataText("$endpoint:${point.port} · $transport", Lime.textMuted)
+                    MetadataText(measuredAt?.let { "Замер: ${formatDate(it, updatedFormatter)}" } ?: "Нет замера", Lime.textMuted)
+                }
                 if (checking || active) {
                     Text(
                         if (checking) "Проверяется" else "Активная точка",
@@ -112,7 +140,7 @@ private fun ProtocolTile(protocol: String, selected: Boolean) {
 }
 
 @Composable
-private fun Latency(ping: Int?) {
+private fun Latency(ping: Int?, measured: Boolean) {
     val level = when {
         ping == null -> 0
         ping < 40 -> 4
@@ -122,7 +150,7 @@ private fun Latency(ping: Int?) {
     }
     val color = Lime.pingColor(ping)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(ping?.let { "$it мс" } ?: "—", color = color, style = MaterialTheme.typography.labelSmall,
+        Text(ping?.let { "$it мс" } ?: if (measured) "Нет связи" else "—", color = color, style = MaterialTheme.typography.labelSmall,
             fontFamily = FontFamily.Monospace, maxLines = 1)
         Row(Modifier.height(14.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             listOf(6, 9, 12, 14).forEachIndexed { index, height ->
@@ -184,43 +212,63 @@ internal fun PointGroupHeader(
             }
             if (source != null) {
                 Column(Modifier.padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    val updated = "Обновлено: ${formatDate(source.refreshedAt, updatedFormatter)}"
-                    val period = metadata?.updateIntervalHours?.let { "Автообновление: $it ч" }
-                    MetadataText(listOfNotNull(updated, period).joinToString("  ·  "), Lime.chipText)
-                    metadata?.expiresAt?.let { expiration ->
-                        val expired = expiration < System.currentTimeMillis()
-                        val label = if (expired) "Истекла" else "Истекает"
-                        MetadataText("$label: ${formatDate(expiration, expiresFormatter)}", if (expired) Lime.error else Lime.textMuted)
+                    var details by rememberSaveable(source.id) { mutableStateOf(false) }
+                    Text(
+                        "Следующее обновление: " + formatDate(source.nextRefreshAt, updatedFormatter) + if (details) "  ▴" else "  ▾",
+                        Modifier.fillMaxWidth().clickable { details = !details }.padding(vertical = 5.dp),
+                        style = MaterialTheme.typography.bodySmall, color = Lime.chipText,
+                    )
+                    metadata?.expiresAt?.takeIf { it < System.currentTimeMillis() }?.let {
+                        MetadataText("Подписка истекла ${formatDate(it, expiresFormatter)}", Lime.error)
                     }
-                    val used = metadata?.usedBytes
-                    val total = metadata?.totalBytes
-                    if (used != null || total != null) {
-                        val usedLabel = used?.let(::formatBytes)
-                        val totalLabel = total?.takeIf { it > 0 }?.let(::formatBytes)
-                        val usage = when {
-                            usedLabel != null && totalLabel != null -> "Трафик: $usedLabel / $totalLabel"
-                            usedLabel != null && total == 0L -> "Трафик: $usedLabel / ∞"
-                            usedLabel != null -> "Трафик: $usedLabel"
-                            totalLabel != null -> "Лимит: $totalLabel"
-                            else -> "Трафик без лимита"
+                    source.lastFailure?.let { MetadataText(it, Lime.amber) }
+                    source.importWarning?.let { ExpandableNotice(it, Lime.amber) }
+                    metadata?.announcement?.let { ExpandableNotice(it, Lime.textMuted) }
+                    if (details) {
+                        val updated = "Обновлено: ${formatDate(source.refreshedAt, updatedFormatter)}"
+                        val period = metadata?.updateIntervalHours?.let { "Автообновление: $it ч" }
+                        MetadataText(listOfNotNull(updated, period).joinToString("  ·  "), Lime.chipText)
+                        metadata?.expiresAt?.takeIf { it >= System.currentTimeMillis() }?.let { expiration ->
+                            MetadataText("Истекает: ${formatDate(expiration, expiresFormatter)}", Lime.textMuted)
                         }
-                        MetadataText(usage, Lime.chipText)
-                        if (used != null && total != null && total > 0) {
-                            LinearProgressIndicator(
-                                progress = { (used.toDouble() / total).toFloat().coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(4.dp),
-                                color = Lime.acid, trackColor = Lime.chipBorder, gapSize = 0.dp,
-                                drawStopIndicator = {},
-                            )
+                        val used = metadata?.usedBytes
+                        val total = metadata?.totalBytes
+                        if (used != null || total != null) {
+                            val usedLabel = used?.let(::formatBytes)
+                            val totalLabel = total?.takeIf { it > 0 }?.let(::formatBytes)
+                            val usage = when {
+                                usedLabel != null && totalLabel != null -> "Трафик: $usedLabel / $totalLabel"
+                                usedLabel != null && total == 0L -> "Трафик: $usedLabel / ∞"
+                                usedLabel != null -> "Трафик: $usedLabel"
+                                totalLabel != null -> "Лимит: $totalLabel"
+                                else -> "Трафик без лимита"
+                            }
+                            MetadataText(usage, Lime.chipText)
+                            if (used != null && total != null && total > 0) {
+                                LinearProgressIndicator(
+                                    progress = { (used.toDouble() / total).toFloat().coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                                    color = Lime.acid, trackColor = Lime.chipBorder, gapSize = 0.dp,
+                                    drawStopIndicator = {},
+                                )
+                            }
                         }
                     }
-                    metadata?.announcement?.let {
-                        MetadataText(it, Lime.textMuted, Modifier.padding(top = 4.dp))
-                    }
-                    source.importWarning?.let { MetadataText(it, Lime.amber) }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExpandableNotice(text: String, color: Color) {
+    var open by rememberSaveable(text) { mutableStateOf(false) }
+    var truncated by remember(text) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clickable(enabled = open || truncated) { open = !open }) {
+        Text(text, color = color, style = MaterialTheme.typography.bodySmall,
+            maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!open) truncated = it.hasVisualOverflow })
+        if (open || truncated) MetadataText(if (open) "Свернуть" else "Читать полностью", Lime.chipText)
     }
 }
 

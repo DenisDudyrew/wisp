@@ -218,6 +218,7 @@ final class SmartEngine: ObservableObject {
                         group.cancelAll()
                         break
                     }
+                    stats.recordBackgroundProbe(result, for: tag)
                     switch result {
                     case .reachable: reachable.insert(tag)
                     case .failed: failed.insert(tag)

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wisp · macOS · 396 × 688</title>
+<style>
+*{box-sizing:border-box}
+body{background:#242625;color:#fafbf8;margin:0;font:14px -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+main{display:flex;flex-wrap:wrap;justify-content:center;gap:24px;padding:24px 0}
+figure{margin:0;width:396px}
+figcaption{font-weight:600;margin:0 0 12px;color:#d4f58a}
+section{height:688px;border-radius:15px;overflow:hidden;background:#0d0f0d;display:flex;flex-direction:column;box-shadow:0 12px 30px #0005;outline:1px solid #ffffff20}
+header,footer{background:var(--art) no-repeat center top/396px auto;flex:none}
+footer{background-position:center bottom}
+.a{--art:url(mac-1.png)}
+.b{--art:url(mac-2.png)}
+.c{--art:url(mac-3.png)}
+.a header{height:447px}.a footer{height:84px}
+.b header{height:468px}.b footer{height:64px}
+.c header{height:464px}.c footer{height:68px}
+ul{list-style:none;padding:0;margin:0;flex:1;overflow:auto;scrollbar-width:none}
+li{display:flex;align-items:center;font-size:13px;font-weight:650;gap:14px}
+i{width:24px;height:24px;background:var(--flag);border-radius:50%}
+small{display:block;color:#b8bbb4;font-size:11px;font-weight:400}
+span{margin-left:auto;font-weight:500;font-variant-numeric:tabular-nums}
+.a li{margin:2px 24px 0;padding:0 13px;height:37px;background:#191b18;border-radius:9px;gap:13px}
+.a i{width:23px;height:23px}.a span{font-size:12px}
+.b li{height:35.5px;margin:0 14px;padding:0 5px;border-bottom:1px solid #363737;gap:18px}
+.b i{border-radius:5px;width:28px;height:19px}
+.b small{display:none}.b b{font-size:21px;font-weight:400}
+.c li{height:40px;margin:0 14px;padding:0 8px;border-top:1px solid #363737;gap:28px}
+svg{width:67px;height:22px;stroke:#d4f58a;fill:none;stroke-width:1.6}
+.a b{letter-spacing:1px;font-size:10px;color:#d4f58a}
+</style>
+<main></main>
+<script>
+const data=[
+['Канада','Toronto · Trojan',168,'linear-gradient(90deg,#eb2639 25%,white 25% 75%,#eb2639 75%)'],
+['Франция','Paris · VLESS',82,'linear-gradient(90deg,#103c97 33%,white 33% 66%,#ea2735 66%)'],
+['Италия','Milan · VLESS',91,'linear-gradient(90deg,#029454 33%,white 33% 66%,#ea2735 66%)'],
+['Австрия','Vienna · Trojan',103,'linear-gradient(#ec2439 33%,white 33% 66%,#ec2439 66%)'],
+['Польша','Warsaw · VLESS',106,'linear-gradient(white 50%,#ec2439 50%)'],
+['Япония','Tokyo · Trojan',229,'radial-gradient(#ca163d 32%,white 33%)']]
+for(const [n,id] of ['a','b','c'].entries()){
+ const rows=data.map(([name,city,ping,flag],j)=>{
+ const icon=n===0?'▂▄▆':n===1?'☆':'<svg viewBox="0 0 67 22"><polyline points="'+Array.from({length:18},(_,k)=>[k*4,11+Math.sin(k*.7+j)*4+Math.cos(k*2)*2].join(',')).join(' ')+'"/></svg>'
+ return '<li><i style="--flag:'+flag+'"></i><div>'+name+'<small>'+city+'</small></div><span>'+ping+' мс</span><b>'+icon+'</b></li>'
+ }).join('')
+ document.querySelector('main').insertAdjacentHTML('beforeend','<figure><figcaption>Вариант '+(n+1)+' · 396 × 688</figcaption><section class="'+id+'"><header></header><ul>'+rows+'</ul><footer></footer></section></figure>')
+}
+</script>
+</html>

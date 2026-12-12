@@ -118,6 +118,11 @@ enum VPNManagerStateTests {
         let switchedBack = await vpn.reconnect(rankedConfigId: "test")
         precondition(switchedBack && vpn.sessionMode == "auto")
         precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "test"))
+        HelperClient.rejectNextStart = true
+        let starts = HelperClient.starts.count
+        let refresh = await vpn.reconnect(rankedConfigId: "other", profilesChanged: true)
+        precondition(!refresh && HelperClient.starts.count == starts + 1)
+        precondition(!vpn.state.canDisconnect && vpn.clashAPIToken == nil)
         print("VPNManager state checks passed")
     }
 }

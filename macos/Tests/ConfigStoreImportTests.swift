@@ -21,6 +21,30 @@ enum ConfigStoreImportTests {
             .init(data: feed, finalURL: $0, provider: nil)
         }
 
+        let original = store.loadAll()
+        precondition(subscription.nextRefresh.timeIntervalSince(subscription.updatedAt!) == 43_200)
+        do {
+            _ = try await store.refreshSubscription(url: url, existingOnly: true) {
+                .init(data: Data(), finalURL: $0, provider: nil)
+            }
+            preconditionFailure("An empty response replaced the working copy")
+        } catch {
+            store.recordFailure(id: subscription.id, reason: "Не удалось обновить")
+        }
+        let failed = store.loadSubscriptions()[0]
+        precondition(failed.lastFailure != nil && (590...601).contains(failed.nextRefresh.timeIntervalSinceNow))
+        precondition(failed.updatedAt == subscription.updatedAt && store.loadAll() == original)
+        let renamed = try await store.refreshSubscription(url: url, existingOnly: true) {
+            .init(data: feed, finalURL: $0, provider: .init(title: "New", updateIntervalHours: 3))
+        }
+        precondition(renamed.lastFailure == nil && renamed.retryAt == nil)
+        precondition(renamed.nextRefresh.timeIntervalSince(renamed.updatedAt!) == 10_800)
+        precondition(renamed.configIds == subscription.configIds)
+        let replacement = try await store.refreshSubscription(url: url, existingOnly: true) {
+            .init(data: Data(beta.utf8), finalURL: $0, provider: nil)
+        }
+        precondition(Set(store.loadAll().map(\.id)) == manualIDs.union(replacement.configIds))
+
         let (started, signalStart) = AsyncStream<Void>.makeStream()
         let (resume, signalResume) = AsyncStream<Void>.makeStream()
         let refreshing = Task {

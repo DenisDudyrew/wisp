@@ -102,10 +102,10 @@ final class VPNManager: ObservableObject {
         }
     }
 
-    func reconnect(rankedConfigId: String?) async -> Bool {
+    func reconnect(rankedConfigId: String?, profilesChanged: Bool = false) async -> Bool {
         guard !busy, state.canDisconnect,
               let settings = connectionSettings(rankedConfigId: rankedConfigId) else { return false }
-        let previous = appliedSettings
+        let previous = profilesChanged ? nil : appliedSettings
         busy = true
         operation = UUID()
         defer { busy = false }

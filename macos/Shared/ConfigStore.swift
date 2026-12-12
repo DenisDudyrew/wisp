@@ -39,6 +39,11 @@ final class ConfigStore {
         var announce: String? = nil
         var supportURL: String? = nil
         var importWarning: String? = nil
+        var lastFailure: String?
+        var retryAt: Date?
+        var nextRefresh: Date {
+            retryAt ?? updatedAt?.addingTimeInterval(Double(updateIntervalHours ?? 12) * 3600) ?? .distantPast
+        }
 
         /// Израсходованный трафик по отчёту провайдера (upload + download).
         var usedBytes: UInt64? {
@@ -265,7 +270,17 @@ final class ConfigStore {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// Fetches a subscription, persists its nodes, then removes nodes no longer in the feed.
+    func recordFailure(id: String, reason: String) {
+        lock.withLock {
+            var sources = loadSubscriptionDict()
+            guard var source = sources[id] else { return }
+            source.lastFailure = reason
+            source.retryAt = Date().addingTimeInterval(600)
+            sources[id] = source
+            _ = saveFile(sources, to: subscriptionsFile)
+        }
+    }
+
     func refreshSubscription(
         url rawURL: String,
         existingOnly: Bool = false,
@@ -338,6 +353,7 @@ final class ConfigStore {
             }
             let keep = Set(stored.map(\.id))
             let stale = (previous?.configIds ?? []).filter { !keep.contains($0) }
+            stale.forEach { configDict.removeValue(forKey: $0) }
             try validateConfigStore(configDict)
             guard saveFile(configDict, to: configsFile) else {
                 throw SubscriptionError.storage
@@ -366,11 +382,6 @@ final class ConfigStore {
                 // Keep the previous subscription's config IDs valid if metadata persistence fails.
                 _ = saveFile(originalConfigDict, to: configsFile)
                 throw SubscriptionError.storage
-            }
-
-            stale.forEach { configDict.removeValue(forKey: $0) }
-            if !stale.isEmpty {
-                _ = saveFile(configDict, to: configsFile)
             }
 
             return subscription

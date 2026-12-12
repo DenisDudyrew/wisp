@@ -33,7 +33,18 @@ struct PointsView: View {
     @State private var showRoutes = false
     @State private var importText = ""
     @State private var collapsedGroups: Set<String> = []
-    @State private var subscriptionPendingDeletion: ConfigStore.StoredSubscription?
+    @State private var deletion: Deletion?
+    @State private var showSearch = false
+    @State private var search = ""
+    @FocusState private var searching: Bool
+    private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private struct Deletion: Identifiable {
+        let id: String
+        let title: String
+        let last: Bool
+        let confirm: () -> Void
+    }
     @State private var showCompactConnection = false
 
     let narrow: Bool
@@ -69,10 +80,18 @@ struct PointsView: View {
         if !manual.isEmpty || groups.isEmpty {
             groups.append(PointGroup(id: "manual", subscription: nil, configs: manual))
         }
-        return groups
+        guard !query.isEmpty else { return groups }
+        return groups.compactMap { group in
+            let matches = group.configs.filter { point in
+                [point.name, point.server, point.protocolLabel, group.subscription?.name ?? ""]
+                    .contains { $0.localizedStandardContains(query) }
+            }
+            return matches.isEmpty ? nil : PointGroup(id: group.id, subscription: group.subscription, configs: matches)
+        }
     }
 
     private func toggleGroup(_ id: String) {
+        guard query.isEmpty else { return }
         if collapsedGroups.contains(id) {
             collapsedGroups.remove(id)
         } else {
@@ -86,6 +105,16 @@ struct PointsView: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showCompactConnection)
                 .background(Lime.ink)
             Divider().overlay(Lime.line)
+            if showSearch {
+                HStack {
+                    TextField("Поиск по точкам", text: $search)
+                        .focused($searching)
+                        .onAppear { searching = true }
+                        .onExitCommand { closeSearch() }
+                    Button(action: closeSearch) { Image(systemName: "xmark.circle") }
+                        .buttonStyle(.plain)
+                }.padding(8)
+            }
             ScrollView {
                 VStack(spacing: 0) {
                     ConnectView(layout: .expanded, showsAction: !showCompactConnection, narrow: narrow, wide: wide)
@@ -105,6 +134,9 @@ struct PointsView: View {
                 }
             }
             .coordinateSpace(name: ScrollSpace.points)
+            if let warning = state.selectionWarning {
+                Text(warning).font(.caption).foregroundStyle(Lime.amb).padding(8)
+            }
             if let message = state.importError ?? state.importWarning {
                 Text(message)
                     .font(.caption)
@@ -129,16 +161,22 @@ struct PointsView: View {
         .sheet(isPresented: $showRoutes) {
             routesSheet
         }
-        .alert(item: $subscriptionPendingDeletion) { subscription in
+        .alert(item: $deletion) { item in
             Alert(
-                title: Text("Удалить подписку «\(subscription.name)»?"),
-                message: Text("Вместе с ней удалятся все её точки (\(subscription.configIds.count)). Добавить снова можно той же ссылкой."),
-                primaryButton: .destructive(Text("Удалить")) {
-                    state.deleteSubscription(subscription)
-                },
+                title: Text(item.title),
+                message: Text(item.last
+                    ? (state.vpn.state.canDisconnect ? "Точек больше не останется. VPN отключится."
+                        : "Точек больше не останется. Для подключения придётся добавить новую.")
+                    : "Все точки этого источника будут удалены."),
+                primaryButton: .destructive(Text("Удалить"), action: item.confirm),
                 secondaryButton: .cancel(Text("Отмена"))
             )
         }
+    }
+
+    private func closeSearch() {
+        search = ""
+        showSearch = false
     }
 
     private var header: some View {
@@ -146,6 +184,13 @@ struct PointsView: View {
             Text("Точки")
                 .font(.headline).tracking(-0.3)
             Spacer()
+            Button {
+                showSearch = true
+                searching = true
+            } label: { Image(systemName: "magnifyingglass") }
+            .keyboardShortcut("f", modifiers: .command)
+            .buttonStyle(.plain)
+            .help("Поиск по точкам (⌘F)")
             Menu {
                 Picker("Сортировка точек", selection: $sortOrder) {
                     ForEach(PointSortOrder.allCases, id: \.self) { order in
@@ -281,36 +326,48 @@ struct PointsView: View {
 
     private var list: some View {
         let pings = state.pings
+        let groups = pointGroups
+        let activeId = state.activeConfig?.id
         return LazyVStack(spacing: 14) {
-            ForEach(pointGroups) { group in
+            if !query.isEmpty && groups.isEmpty { Text("Точки не найдены").font(.caption) }
+            ForEach(groups) { group in
                 VStack(spacing: 8) {
                     if let subscription = group.subscription {
                         SubscriptionProviderCard(
                             subscription: subscription,
                             pointsCount: group.configs.count,
-                            collapsed: collapsedGroups.contains(group.id),
+                            collapsed: query.isEmpty && collapsedGroups.contains(group.id),
                             refreshing: state.isRefreshingSubscriptions,
                             narrow: narrow,
                             onToggle: { toggleGroup(group.id) },
                             onRefresh: { Task { await state.refreshSubscription(subscription) } },
-                            onDelete: { subscriptionPendingDeletion = subscription }
+                            onDelete: {
+                                deletion = Deletion(id: subscription.id, title: "Удалить подписку «\(subscription.name)»?",
+                                    last: state.configs.allSatisfy { $0.subscriptionId == subscription.id }) {
+                                    state.deleteSubscription(subscription)
+                                }
+                            }
                         )
                     } else {
                         manualGroupHeader(count: group.configs.count, id: group.id)
                     }
-                    if !collapsedGroups.contains(group.id) {
+                    if !query.isEmpty || !collapsedGroups.contains(group.id) {
                         ForEach(group.configs) { cfg in
                             PointRow(
                                 config: cfg,
                                 ping: pings[cfg.outboundTag],
+                                checkedAt: state.checkedAt(cfg.outboundTag),
                                 isSelected: cfg.id == state.selectedId,
-                                isActive: state.vpn.state == .on && cfg.outboundTag == state.stats.activeTag,
+                                isActive: state.vpn.state == .on && cfg.id == activeId,
                                 isChecking: cfg.outboundTag == state.engine.phase?.tag,
                                 narrow: narrow,
                                 onSelect: { Task { await state.selectPoint(cfg.id) } },
                                 // Точки подписки по одному не удаляем:
                                 // удаляется вся подписка из её карточки.
-                                onDelete: group.subscription == nil ? { state.delete(cfg) } : nil
+                                onDelete: group.subscription == nil ? {
+                                    deletion = Deletion(id: cfg.id, title: "Удалить точку «\(cfg.name)»?",
+                                        last: state.configs.count == 1) { state.delete(cfg) }
+                                } : nil
                             )
                             .disabled(!state.canChangeConnectionSettings)
                         }
@@ -324,7 +381,7 @@ struct PointsView: View {
     private func manualGroupHeader(count: Int, id: String) -> some View {
         Button { toggleGroup(id) } label: {
             HStack(spacing: 8) {
-                Image(systemName: collapsedGroups.contains(id) ? "chevron.right" : "chevron.down")
+                Image(systemName: query.isEmpty && collapsedGroups.contains(id) ? "chevron.right" : "chevron.down")
                     .font(.system(size: 10, weight: .bold))
                 Text("Добавленные вручную")
                     .font(.system(size: 12, weight: .semibold))
@@ -481,6 +538,8 @@ private struct ModeSegmented: View {
 private struct PointRow: View {
     let config: ConfigStore.StoredConfig
     let ping: Int?
+    let checkedAt: Date?
+    @State private var expanded = false
     let isSelected: Bool
     let isActive: Bool
     let isChecking: Bool
@@ -495,14 +554,21 @@ private struct PointRow: View {
             : config.server
     }
 
-    private var details: String {
-        "\(config.protocolLabel) · \(host):\(config.port)"
+    private var latency: String {
+        ping.map { "\($0) мс" } ?? (checkedAt == nil ? "—" : "Нет связи")
+    }
+
+    private var transport: String {
+        guard let json = try? parseConfig(input: config.rawUri).singboxOutbound,
+              let data = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return "—" }
+        return (data["transport"] as? [String: Any])?["type"] as? String
+            ?? (["WireGuard", "TUIC", "Hysteria2"].contains(config.protocolLabel) ? "UDP" : "TCP")
     }
 
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 10) {
-                ProtocolTile(label: config.protocolLabel, active: isSelected)
+                ProtocolTile(label: config.protocolLabel, active: isActive)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(config.name)
@@ -520,33 +586,26 @@ private struct PointRow: View {
                             .buttonStyle(.plain)
                         }
                         if !narrow {
-                            Text(ping.map { "\($0) мс" } ?? "—")
+                            Text(latency)
                                 .font(.system(size: 12, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(Lime.pingColor(ping))
                                 .fixedSize()
                             PingBars(ping: ping)
                         }
                         if isSelected {
-                            Circle()
-                                .fill(Lime.acid)
-                                .shadow(color: Lime.acid, radius: 5)
-                                .frame(width: 8, height: 8)
+                            Image(systemName: "checkmark").foregroundStyle(Lime.textMuted).help("Ручной выбор")
                         }
                     }
-                    ViewThatFits(in: .horizontal) {
-                        Text(details).fixedSize()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(config.protocolLabel) · порт \(String(config.port))")
-                            Text(host).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .font(.system(size: 12))
-                    .foregroundStyle(Lime.textMuted)
-                    .help(details)
-                    if narrow, let ping {
-                        Text("\(ping) мс")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Lime.pingColor(ping))
+                    Button { expanded.toggle() } label: {
+                        Label(config.protocolLabel, systemImage: expanded ? "chevron.down" : "chevron.right")
+                            .font(.caption).foregroundStyle(Lime.textMuted)
+                    }.buttonStyle(.plain).help("Подробности точки")
+                    if narrow { Text(latency).font(.caption.monospacedDigit()) }
+                    if expanded {
+                        Text("\(host):\(String(config.port)) · \(transport)")
+                            .font(.caption).foregroundStyle(Lime.textMuted)
+                        Text(checkedAt.map { "Замер: \($0.formatted())" } ?? "Нет замера")
+                            .font(.caption2).foregroundStyle(Lime.textFaint)
                     }
                     if isChecking {
                         Label("Проверяется", systemImage: "ellipsis.circle")
@@ -563,11 +622,11 @@ private struct PointRow: View {
             .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 14)
-                    .fill(isSelected ? Lime.acid.opacity(0.08) : Color.clear)
+                    .fill(isActive ? Lime.acid.opacity(0.08) : Color.clear)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
-                    .stroke(isSelected ? Lime.acid.opacity(0.5) : Lime.line, lineWidth: 1)
+                    .stroke(isActive ? Lime.acid.opacity(0.5) : Lime.line, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -726,6 +785,12 @@ private struct SubscriptionProviderCard: View {
             }
             .font(.system(size: 11))
             .foregroundStyle(Lime.textFaint)
+
+            Text("Следующее обновление: \(Self.updatedFormatter.string(from: subscription.nextRefresh))")
+                .font(.caption).foregroundStyle(Lime.textMuted)
+            if let failure = subscription.lastFailure {
+                Text(failure).font(.caption).foregroundStyle(Lime.amb)
+            }
 
             if let used = subscription.usedBytes {
                 metadataLayout {

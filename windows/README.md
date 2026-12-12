@@ -1,6 +1,8 @@
 # Wisp for Windows
 
-Native WPF client for Windows x64. It reuses the repository's Rust parser and sing-box config generator through the `wisp-windows-core.exe` helper. Imported profiles are encrypted for the current Windows user using DPAPI. The tunnel process uses the official sing-box Windows binary.
+[Русский](../docs/Windows.md) · [Platform status](../docs/en/STATUS.md)
+
+Experimental WPF client for Windows x64. It reuses the repository's Rust parser and sing-box config generator through the `wisp-windows-core.exe` helper. Imported profiles are encrypted for the current Windows user using DPAPI. The tunnel process uses the official sing-box Windows binary.
 
 ## Build
 
