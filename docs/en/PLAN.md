@@ -1,6 +1,6 @@
 # Wisp roadmap
 
-[Русский](../PLAN.md) · [Platform status](STATUS.md) · [Stable 1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6)
+[Русский](../PLAN.md) · [Platform status](STATUS.md) · [Latest release](https://github.com/DenisDudyrew/wisp/releases/latest)
 
 The goal is to import a subscription, turn the VPN on once and let Wisp recover as networks change. Users should always be able to tell where their traffic goes. The project owner completed daily-use acceptance of 1.0.6 on Mac and Android. Windows remains experimental.
 
@@ -20,10 +20,25 @@ The Mac client could previously remove a subscription from the list while sing-b
 - [x] Distinguish the saved selection from the active exit. Show server details and distinguish missing measurements from failed checks.
 - [x] Add Mac search with ⌘F and restore collapsed groups when the query clears.
 
-[Live acceptance tests](RELEASE_NOTES_v1.0.7.md) remain pending. A removed server must never return during failover. Renaming a subscription must keep the session running.
+[Live acceptance tests](release-notes/RELEASE_NOTES_v1.0.7.md) remain pending. A removed server must never return during failover. Renaming a subscription must keep the session running.
+
+<a id="v108"></a>
+## 1.0.8 · system DNS and YouTube access on macOS
+
+In 1.0.7 the Wisp connectivity probe returned HTTP 204 while system DNS queries reached the router outside the tunnel. YouTube lookups returned `NXDOMAIN` and `SERVFAIL`. Using addresses obtained over DNS over HTTPS, the home page returned HTTP 200 through the same VPN. The `hijack-dns` rule only handles queries that enter the TUN interface.
+
+- [x] Route system lookups for public domains through DNS over HTTPS (DoH) inside the VPN.
+- [ ] On a Mac, test network and exit changes and verify that the original DNS works after disconnect and a crash.
+- [x] Restore automatic or manually configured DNS settings after disconnect, startup failure or a crash. Preserve the settings of any newly connected network.
+- [x] Verify YouTube access separately from the HTTP 204 probe. The project owner confirmed the fix on Mac.
+
+Acceptance requires YouTube to work on the affected network without manual IP or DNS overrides. After the VPN stops, the original resolver must work again.
 
 <a id="v110"></a>
 ## 1.1.0 · split tunneling
+
+- [ ] Show the app version and build number from the installed app metadata at the bottom of the Mac window and Android screen.
+- [ ] Place “created by denisdudyrew” below the version in an elegant, legible handwritten typeface.
 
 - [ ] Offer full VPN, direct routing for Russian resources, VPN only for chosen resources and custom rules.
 - [ ] Add Android app exclusions and separate local network access. Explain that excluded apps bypass domain rules, including forced VPN rules.

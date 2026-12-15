@@ -1,20 +1,24 @@
 # Platform status
 
-[Русский](../STATUS.md) · [Documentation](README.md) · 12 December 2026
+[Русский](../STATUS.md) · [Documentation](README.md) · 15 December 2026
 
-| Platform | Stable 1.0.6 | Supported features |
+| Platform | Stable 1.0.8 | Supported features |
 | --- | --- | --- |
-| macOS 14+, Apple Silicon | PKG build 92 | System tunnel, menu bar controls, subscriptions, domain rules, Smart Engine |
-| Android 8+, arm64-v8a and x86_64 | APK build 5 | VPN service, subscriptions, automatic selection, domain rules, notifications, widgets and Quick Settings |
+| macOS 14+, Apple Silicon | PKG build 101 | System tunnel, menu bar controls, subscriptions, domain rules, Smart Engine |
+| Android 8+, arm64-v8a and x86_64 | APK build 7 | VPN service, subscriptions, automatic selection, domain rules, notifications, widgets and Quick Settings |
 | Windows x64 | Experimental | Import, DPAPI profile storage and elevated sing-box process |
 
-The project owner completed daily-use acceptance of [1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6) on macOS and Android. Both clients maintain a local ranking for each network. Hourly checks during a VPN session update that ranking while keeping the active route.
+The project owner completed daily-use acceptance of [1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6) on macOS and Android. Both clients maintain a local ranking for each network. In 1.0.8, checks every six hours during a VPN session update that ranking while keeping the active route.
 
-## 1.0.7 in testing
+## [1.0.8](release-notes/RELEASE_NOTES_v1.0.8.md)
+
+Fixed YouTube reporting that the Mac was offline while the VPN was connected.
+
+## 1.0.7
 
 Both clients synchronize changes to the server list with the running VPN. Refreshing only subscription metadata leaves the session running. Changes to the set of servers can briefly interrupt traffic.
 
-Checks include 32 Rust tests, macOS import, fetch policy, helper lifecycle, VPN state and failover suites, plus an Android 17 emulator walkthrough of import, mode selection, server details and deletion. In-place upgrades and live provider tests remain on the [acceptance checklist](RELEASE_NOTES_v1.0.7.md).
+Checks include 32 Rust tests, macOS import, fetch policy, helper lifecycle, VPN state and failover suites, plus an Android 17 emulator walkthrough of import, mode selection, server details and deletion. In-place upgrades and live provider tests remain on the [acceptance checklist](release-notes/RELEASE_NOTES_v1.0.7.md).
 
 ## Limits
 

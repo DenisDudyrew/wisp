@@ -45,6 +45,20 @@ enum ConfigStoreImportTests {
         }
         precondition(Set(store.loadAll().map(\.id)) == manualIDs.union(replacement.configIds))
 
+        // A provider can rotate only the VLESS UUID, keeping the endpoint and label.
+        let oldURI = "vless://11111111-1111-4111-8111-111111111111@nl.example:8443?security=tls&type=tcp&flow=xtls-rprx-vision#NL"
+        let newURI = oldURI.replacingOccurrences(of: "11111111-", with: "22222222-")
+        for uri in [oldURI, newURI] {
+            let refreshed = try await store.refreshSubscription(url: url, existingOnly: true) {
+                .init(data: Data(uri.utf8), finalURL: $0, provider: nil)
+            }
+            let persisted = ConfigStore(directory: directory).loadAll()
+            let profiles = persisted.filter { $0.subscriptionId == subscription.id }
+            precondition(profiles.map(\.rawUri) == [uri])
+            precondition(profiles.map(\.id) == refreshed.configIds)
+            precondition(Set(persisted.map(\.id)) == manualIDs.union(refreshed.configIds))
+        }
+
         let (started, signalStart) = AsyncStream<Void>.makeStream()
         let (resume, signalResume) = AsyncStream<Void>.makeStream()
         let refreshing = Task {

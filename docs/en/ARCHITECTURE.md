@@ -101,10 +101,16 @@ The engine checks candidates in order and stops at the first verified exit. It r
 
 On Mac, sustained success for at least 60 seconds and two checks can improve a rating once per session. A failure counts against a server when another server works on the same network during the pass. A network change or an inconclusive general outage preserves ratings. Hourly background checks update the ranking without switching the route.
 
-The speed display reports current traffic. Interactive latency checks use HTTPS through a server during a session and TCP connection time for eligible servers while disconnected. UDP-only profiles have no offline TCP measurement. The active Mac window repeats list measurements after a minute. These interactive measurements do not affect ranking.
+On macOS and Android, Wisp checks the full server list every six hours during an active VPN session. Manual checks remain available at any time while connected.
+
+The speed display reports current traffic. Interactive latency checks use HTTPS through a server during a session and TCP connection time for eligible servers while disconnected. UDP-only profiles have no offline TCP measurement. Opening the Mac window does not start a scan. Press the button again to cancel. Manual scans check at most two servers at once while connected. These interactive measurements do not affect ranking.
 
 ## Routing and DNS
 
 TUN uses `auto_route` and `strict_route`. For recognized domains, forced VPN rules take precedence over direct rules, followed by the default exit. A direct destination sees the network's public IP.
 
-sing-box intercepts DNS requests entering the tunnel and normally uses DNS over HTTPS through the selected exit. Proxy hostnames resolve locally during startup. On macOS a local resolver reachable through the physical interface can bypass TUN interception. Direct routing alone does not switch the resolver. Per-app rules are [planned](PLAN.md#v110).
+On macOS 1.0.8 the helper waits for the tunnel address on `utun9` and registers a temporary supplemental DNS service. System lookups for public domains default to `172.19.0.2`. sing-box forwards them to `8.8.8.8` over HTTPS through the selected exit. The engine uses direct DoH to `1.1.1.1` for bootstrap resolution, so hostname-based servers require access to this resolver.
+
+The helper closes the temporary session when sing-box stops. Persistent network settings stay unchanged. More specific system rules and apps with independent DoH can take other paths. Direct routing alone does not switch the resolver. [Routing roadmap](PLAN.md#v110)
+
+Run `scripts/check-macos-dns.sh connected` while connected and `scripts/check-macos-dns.sh disconnected` after disconnecting. These system DNS and HTTP checks run separately from Smart Engine. Verify the feed and video playback in a browser.

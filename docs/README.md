@@ -1,6 +1,6 @@
 # Документация Wisp
 
-[English](en/README.md) · [На главную](../README.md) · [Скачать 1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6)
+[English](en/README.md) · [На главную](../README.md) · [Скачать Wisp](https://github.com/DenisDudyrew/wisp/releases/latest)
 
 ## Как начать
 
@@ -19,4 +19,4 @@
 
 ## История версий
 
-[1.0.7 · на проверке](RELEASE_NOTES_v1.0.7.md) · [1.0.6](RELEASE_NOTES_v1.0.6.md) · [1.0.5](RELEASE_NOTES_v1.0.5.md) · [1.0.4](RELEASE_NOTES_v1.0.4.md) · [1.0.3](RELEASE_NOTES_v1.0.3.md) · [1.0.2](RELEASE_NOTES_v1.0.2.md) · [1.0.1](RELEASE_NOTES_v1.0.1.md) · [1.0.0](RELEASE_NOTES_v1.0.0.md)
+[Все версии и изменения](release-notes/)

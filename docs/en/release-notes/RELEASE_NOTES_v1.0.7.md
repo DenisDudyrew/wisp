@@ -1,8 +1,8 @@
 # Wisp 1.0.7 · subscriptions and active connections
 
-[Русский](../RELEASE_NOTES_v1.0.7.md) · [Version history](CHANGELOG.md) · [Stable 1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6)
+[Русский](../../release-notes/RELEASE_NOTES_v1.0.7.md) · [Version history](../CHANGELOG.md) · [Stable 1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6)
 
-This version is in testing on Apple Silicon Macs and Android.
+These changes shipped in [1.0.8](RELEASE_NOTES_v1.0.8.md).
 
 ## Changes
 

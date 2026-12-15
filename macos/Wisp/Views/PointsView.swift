@@ -27,7 +27,6 @@ private enum PointSortOrder: String, CaseIterable {
 struct PointsView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.controlActiveState) private var controlActiveState
     @AppStorage(SharedConfig.DefaultsKey.pointSortOrder) private var sortOrder = PointSortOrder.name
     @State private var showImport = false
     @State private var showRoutes = false
@@ -50,7 +49,6 @@ struct PointsView: View {
     let narrow: Bool
     let wide: Bool
 
-    private var shouldRefreshPings: Bool { controlActiveState == .key && state.canMeasurePings }
 
     private enum ScrollSpace { case points }
 
@@ -148,13 +146,6 @@ struct PointsView: View {
             addButton
         }
         .background(Lime.panel)
-        .task(id: shouldRefreshPings) {
-            guard shouldRefreshPings else { return }
-            while !Task.isCancelled {
-                await state.refreshPings()
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
         .sheet(isPresented: $showImport) {
             importSheet
         }
@@ -212,7 +203,7 @@ struct PointsView: View {
             .accessibilityLabel("Сортировка точек")
             .help(sortOrder.title)
             Button {
-                Task { await state.refreshPings() }
+                state.togglePingMeasurement()
             } label: {
                 ZStack {
                     Circle()
@@ -229,9 +220,9 @@ struct PointsView: View {
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Проверить задержку точек")
-            .help(state.vpn.state.canDisconnect ? "Проверить задержку через точки" : "Измерить TCP-задержку до серверов")
-            .disabled(!state.canMeasurePings || state.isMeasuringPings)
+            .accessibilityLabel(state.isMeasuringPings ? "Остановить проверку" : "Проверить задержку точек")
+            .help(state.isMeasuringPings ? "Остановить проверку" : (state.vpn.state.canDisconnect ? "Измерить время HTTPS-запроса через точки" : "Измерить время TCP-подключения до серверов"))
+            .disabled(!state.canMeasurePings && !state.isMeasuringPings)
             Menu {
                 Button("Из буфера обмена") { state.importFromClipboard() }
                     .disabled(state.isRefreshingSubscriptions)

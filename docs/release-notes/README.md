@@ -1,0 +1,13 @@
+# История версий Wisp
+
+[English](../en/release-notes/) · [Последний релиз](https://github.com/DenisDudyrew/wisp/releases/latest)
+
+- [Wisp 1.0.8 · DNS и проверка соединения на Mac](RELEASE_NOTES_v1.0.8.md)
+- [Wisp 1.0.7 · подписки и активное подключение](RELEASE_NOTES_v1.0.7.md)
+- [Wisp 1.0.6 · macOS и Android](RELEASE_NOTES_v1.0.6.md)
+- [Wisp 1.0.5](RELEASE_NOTES_v1.0.5.md)
+- [Wisp v1.0.4](RELEASE_NOTES_v1.0.4.md)
+- [Wisp v1.0.3 — читаемые объявления провайдеров](RELEASE_NOTES_v1.0.3.md)
+- [Wisp v1.0.2 — быстрый failover и карточки провайдеров](RELEASE_NOTES_v1.0.2.md)
+- [Wisp v1.0.1 — патч интерфейса подключения](RELEASE_NOTES_v1.0.1.md)
+- [Wisp v1.0.0 — стабильный релиз для macOS (Apple Silicon)](RELEASE_NOTES_v1.0.0.md)

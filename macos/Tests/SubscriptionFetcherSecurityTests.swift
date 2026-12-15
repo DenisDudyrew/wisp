@@ -62,6 +62,9 @@ enum SubscriptionFetcherSecurityTests {
         check(curlConfig.contains("url = \"https://example.com:8443/subscription\""),
               "original hostname was not retained for TLS")
         check(curlConfig.contains("proxy = \"\""), "environment proxy was not disabled")
+        let agents = curlConfig.split(separator: "\n").filter { $0.hasPrefix("user-agent = ") }
+        check(agents.count == 1 && agents[0].hasPrefix("user-agent = \"Wisp") &&
+              agents[0].hasSuffix(" (macOS)\""), "subscription request must identify Wisp on macOS")
         check(curlConfig.contains("globoff"), "URL glob expansion was not disabled")
         check(curlConfig.contains("disallow-username-in-url"), "curl URL credentials were not disabled")
         check(curlConfig.contains("max-filesize = 4194304"), "curl size limit is missing")

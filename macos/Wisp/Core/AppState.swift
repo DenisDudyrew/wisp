@@ -155,6 +155,7 @@ final class AppState: ObservableObject {
     private func updateMonitoring(for state: VPNManager.State) {
         let token = state.canDisconnect ? vpn.clashAPIToken : nil
         guard token != monitoredToken else { return }
+        pingTask?.cancel()
         healthTask?.cancel()
         healthTask = nil
         engine.reset()
@@ -205,9 +206,30 @@ final class AppState: ObservableObject {
         return values
     }
 
-    var canMeasurePings: Bool { !configs.isEmpty && !connectionIsChanging }
+    private var pingTask: Task<Void, Never>?
 
-    func refreshPings() async {
+    var canMeasurePings: Bool {
+        guard !configs.isEmpty, !connectionIsChanging else { return false }
+        switch vpn.state {
+        case .off, .error: return vpn.clashAPIToken == nil
+        case .on: return engine.phase == nil
+        default: return false
+        }
+    }
+
+    func togglePingMeasurement() {
+        if let pingTask {
+            pingTask.cancel()
+            return
+        }
+        guard canMeasurePings else { return }
+        pingTask = Task {
+            defer { pingTask = nil }
+            await refreshPings()
+        }
+    }
+
+    private func refreshPings() async {
         guard canMeasurePings, !isMeasuringPings, !Task.isCancelled else { return }
         isMeasuringPings = true
         defer { isMeasuringPings = false }
@@ -215,7 +237,7 @@ final class AppState: ObservableObject {
         if token != nil, vpn.sessionMode == nil {
             // Legacy URL-test groups can react to an individual delay measurement by changing routes.
             guard let route = await stats.route(), !route.isLegacyAutomatic,
-                  token == vpn.clashAPIToken, !connectionIsChanging else { return }
+                  token == vpn.clashAPIToken, canMeasurePings else { return }
         }
         if pingToken != token {
             pingToken = token
@@ -224,10 +246,11 @@ final class AppState: ObservableObject {
         }
         var seen = Set<String>()
         let points = configs.filter { seen.insert($0.outboundTag).inserted }
-        for start in stride(from: 0, to: points.count, by: 8) {
-            guard !Task.isCancelled, token == vpn.clashAPIToken, !connectionIsChanging else { return }
+        let parallelism = token == nil ? 8 : 2
+        for start in stride(from: 0, to: points.count, by: parallelism) {
+            guard !Task.isCancelled, token == vpn.clashAPIToken, canMeasurePings else { return }
             await withTaskGroup(of: (String, ClashMonitor.Probe).self) { group in
-                for point in points[start..<min(start + 8, points.count)] {
+                for point in points[start..<min(start + parallelism, points.count)] {
                     group.addTask { [stats] in
                         let tag = point.outboundTag
                         if token != nil { return (tag, await stats.probeOutbound(tag)) }
@@ -240,7 +263,7 @@ final class AppState: ObservableObject {
                     }
                 }
                 for await (tag, result) in group {
-                    guard !Task.isCancelled, token == vpn.clashAPIToken, !connectionIsChanging else {
+                    guard !Task.isCancelled, token == vpn.clashAPIToken, canMeasurePings else {
                         group.cancelAll()
                         return
                     }

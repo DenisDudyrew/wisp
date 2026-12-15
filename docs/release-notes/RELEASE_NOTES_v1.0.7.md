@@ -1,6 +1,6 @@
 # Wisp 1.0.7 · подписки и активное подключение
 
-Сборка для проверки на macOS Apple Silicon и Android. [Опубликованная версия 1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6) · [English](en/RELEASE_NOTES_v1.0.7.md)
+Изменения вошли в [1.0.8](RELEASE_NOTES_v1.0.8.md). [Опубликованная версия 1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6) · [English](../en/release-notes/RELEASE_NOTES_v1.0.7.md)
 
 ## Что изменилось
 
