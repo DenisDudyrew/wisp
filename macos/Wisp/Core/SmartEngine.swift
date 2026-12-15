@@ -37,7 +37,7 @@ final class SmartEngine: ObservableObject {
     private let networkKey: () -> String?
     private let stabilityWindow: Duration
     private let now: () -> ContinuousClock.Instant
-    private static let backgroundInterval: Duration = .seconds(60 * 60)
+    private static let backgroundInterval: Duration = .seconds(6 * 60 * 60)
 
     init(stats: ClashMonitor, history: QualityHistoryStore, networkKey: @escaping () -> String?,
          stabilityWindow: Duration = .seconds(60), now: @escaping () -> ContinuousClock.Instant = { .now }) {
@@ -141,7 +141,7 @@ final class SmartEngine: ObservableObject {
                 } else {
                     phase = .verifying(tag: tag, retrying: true)
                 }
-                onHealth(false)
+                if !wasWorking { onHealth(false) }
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
                 guard network == networkKey() else { continue }
@@ -186,7 +186,13 @@ final class SmartEngine: ObservableObject {
 
             backgroundCheck?.cancel()
             working = nil
-            if wasWorking, ranked {
+            if wasWorking, ranked, result == .unavailable {
+                // A local API timeout is not evidence that the exit failed.
+                // Recheck this route before attempting a different one.
+                pass = nil
+                resumeCurrent = true
+            } else if wasWorking, ranked {
+                onHealth(false)
                 // Include changes to the rating made since the last search.
                 pass = Pass(tags: history.ordered(route.selectable.filter { $0 != tag }, on: network))
             }

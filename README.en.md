@@ -4,9 +4,7 @@
 
 Wisp is an open-source VPN client for macOS and Android. Bring a server link or an HTTPS subscription from your provider. Wisp checks that traffic can get through and looks for another working server if the current one fails.
 
-**[Download for macOS](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.6/Wisp-v1.0.6.pkg)** · **[Download for Android](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.6/Wisp-Android-1.0.6-build5.apk)** · [Stable 1.0.6 and SHA-256 files](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6)
-
-[Version 1.0.7](docs/en/RELEASE_NOTES_v1.0.7.md) is in testing. It keeps the running tunnel in sync with your server list and shows the next subscription refresh and the reason for a failed update.
+**[Download for macOS and Android · SHA-256](https://github.com/DenisDudyrew/wisp/releases/latest)** · [Release notes](docs/en/release-notes/)
 
 | Platform | Requirements | Guide |
 | --- | --- | --- |
@@ -19,7 +17,7 @@ Wisp is an open-source VPN client for macOS and Android. Bring a server link or 
 1. Install Wisp and choose **Добавить точку или подписку** (Add a server or subscription).
 2. Paste a share link or an HTTPS subscription URL. For a partially supported list, Wisp reports the skipped lines and the reason.
 3. Choose **Авто** (Auto), press the power button and accept the system VPN prompt if shown. Wait for **Подключено** (Connected).
-4. To use one specific server, select it and switch to **Вручную** (Manual). In 1.0.7 a checkmark shows the saved choice. The lime border marks the server carrying traffic.
+4. To use one specific server, select it and switch to **Вручную** (Manual). A checkmark shows the saved choice. The lime border marks the server carrying traffic.
 
 [Auto, Speed and Stability](docs/en/ARCHITECTURE.md) share a local ranking for each network and check the active connection at different intervals. A successful check confirms access to the probe endpoints. Individual sites can still fail.
 

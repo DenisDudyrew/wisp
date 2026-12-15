@@ -111,6 +111,9 @@ private final class ClashStub: URLProtocol, @unchecked Sendable {
 @main
 enum ClashMonitorFailoverTests {
     static func main() async throws {
+        try await localTimeout()
+        try await transientFailure()
+        try await manualFailure()
         try await rankedSearch()
         try await skipsRejectedSelection()
         try await reconnectAndResume()
@@ -134,6 +137,57 @@ enum ClashMonitorFailoverTests {
             let state = snapshot()
             precondition(state.checked == ["b/www.gstatic.com"])
             precondition(state.active == "a" && state.selectionAttempts.isEmpty)
+        }
+    }
+
+    private static func localTimeout() async throws {
+        try await withEngine(.init()) { engine, _, _, _ in
+            var successes = 0
+            let task = Task {
+                await engine.run(token: "fixture", interval: .milliseconds(50)) { healthy in
+                    if healthy { successes += 1 }
+                    ClashStub.lock.withLock {
+                        ClashStub.state.unavailable = healthy ? ["a"] : []
+                    }
+                }
+            }
+            defer { task.cancel() }
+            await waitUntil { successes >= 2 }
+            precondition(snapshot().selectionAttempts.isEmpty && checks(of: "a") >= 4)
+        }
+    }
+
+    private static func transientFailure() async throws {
+        try await withEngine(.init()) { engine, _, _, _ in
+            var successes = 0
+            let task = Task {
+                await engine.run(token: "fixture", interval: .milliseconds(50)) { healthy in
+                    precondition(healthy, "A single failed check must not mark a working tunnel down")
+                    successes += 1
+                    if successes == 1 { ClashStub.lock.withLock { ClashStub.state.down = ["a"] } }
+                }
+            }
+            defer { task.cancel() }
+            await waitUntil { engine.phase == .verifying(tag: "a", retrying: true) }
+            ClashStub.lock.withLock { ClashStub.state.down = [] }
+            await waitUntil { successes >= 2 }
+            precondition(snapshot().selectionAttempts.isEmpty && engine.phase == nil)
+        }
+    }
+
+    private static func manualFailure() async throws {
+        try await withEngine(.init(members: [], points: ["a", "b"])) { engine, _, _, _ in
+            var failed = false
+            let task = Task {
+                await engine.run(token: "fixture", interval: .milliseconds(50)) { healthy in
+                    if healthy { ClashStub.lock.withLock { ClashStub.state.down = ["a"] } }
+                    else { failed = true }
+                }
+            }
+            defer { task.cancel() }
+            await waitUntil { failed }
+            precondition(checks(of: "a") == 5 && checks(of: "b") == 0)
+            precondition(snapshot().selectionAttempts.isEmpty && engine.phase == nil)
         }
     }
 
@@ -274,16 +328,20 @@ enum ClashMonitorFailoverTests {
             defer { task.cancel() }
 
             await waitUntil { heartbeats >= 1 }
-            now = start + .seconds(3599)
+            now = start + .seconds(21_599)
             await waitUntil { heartbeats >= 3 }
             precondition(checks(of: "b") == 0)
-            now = start + .seconds(3600)
+            now = start + .seconds(21_600)
             await waitUntil { rating("c", on: "wifi", in: directory) == 4 }
             precondition(rating("b", on: "wifi", in: directory) == 4)
             precondition(rating("d", on: "wifi", in: directory) == nil)
             precondition(checks(of: "b") == 1 && checks(of: "c") == 4)
 
-            now = start + .seconds(3600 * 4)
+            now = start + .seconds(43_199)
+            let beforeDeadline = heartbeats
+            await waitUntil { heartbeats >= beforeDeadline + 3 }
+            precondition(checks(of: "b") == 1)
+            now = start + .seconds(43_200)
             await waitUntil { rating("c", on: "wifi", in: directory) == 5 }
             let afterScan = heartbeats
             await waitUntil { heartbeats >= afterScan + 3 }
@@ -301,7 +359,7 @@ enum ClashMonitorFailoverTests {
                 await engine.run(token: "fixture", interval: .seconds(60)) { healthy in
                     precondition(healthy)
                     ClashStub.lock.withLock { ClashStub.state.down = ["a", "b"] }
-                    now = start + .seconds(3600)
+                    now = start + .seconds(21_600)
                 }
             }
             defer { task.cancel() }
@@ -321,7 +379,7 @@ enum ClashMonitorFailoverTests {
             let task = Task {
                 await engine.run(token: "fixture", interval: .milliseconds(20)) { healthy in
                     precondition(healthy)
-                    now = start + .seconds(3600)
+                    now = start + .seconds(21_600)
                 }
             }
             defer { task.cancel() }
@@ -346,7 +404,7 @@ enum ClashMonitorFailoverTests {
             var recovered = false
             let task = Task {
                 await engine.run(token: "fixture", interval: .milliseconds(20)) { healthy in
-                    now = start + .seconds(3600)
+                    now = start + .seconds(21_600)
                     recovered = healthy && snapshot().active == "b"
                 }
             }
@@ -366,7 +424,7 @@ enum ClashMonitorFailoverTests {
             history.record("b", outcome: .reachable, on: "wifi")
             history.confirmFailures(["b"], except: "a", on: "wifi")
             let task = Task {
-                await engine.run(token: "fixture", interval: .milliseconds(20)) { _ in now = start + .seconds(3600) }
+                await engine.run(token: "fixture", interval: .milliseconds(20)) { _ in now = start + .seconds(21_600) }
             }
             defer { task.cancel() }
             await waitUntil { rating("c", on: "wifi", in: directory) == 4 }
@@ -385,7 +443,7 @@ enum ClashMonitorFailoverTests {
             let task = Task {
                 await engine.run(token: "fixture", interval: .milliseconds(20)) { healthy in
                     precondition(healthy)
-                    now = start + .seconds(3600)
+                    now = start + .seconds(21_600)
                     heartbeats += 1
                 }
             }

@@ -57,7 +57,7 @@ class WispVpnService : VpnService() {
         private const val RELOAD = "wisp.vpn.RELOAD"
         private const val REQUESTED = "vpn-requested"
         private const val TAG = "WispVpn"
-        private const val HOUR = 60 * 60 * 1000L
+        private const val POINT_SCAN_INTERVAL_MS = 6 * 60 * 60 * 1000L
         private val mutableState = MutableStateFlow(VpnState())
         internal val state = mutableState.asStateFlow()
         private val checkRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -323,7 +323,7 @@ class WispVpnService : VpnService() {
         var rewarded = false
         var lostNotified = false
         var lastGood: ConfigInfo? = null
-        var nextScan = SystemClock.elapsedRealtime() + HOUR
+        var nextScan = SystemClock.elapsedRealtime() + POINT_SCAN_INTERVAL_MS
         var scan: Job? = null
 
         suspend fun verify(point: ConfigInfo): Int? {
@@ -413,7 +413,7 @@ class WispVpnService : VpnService() {
                         publish(ticket, VpnStatus.CONNECTED, previouslyActive)
                         if (now >= nextScan) {
                             scanPoints()
-                            nextScan = now + HOUR
+                            nextScan = now + POINT_SCAN_INTERVAL_MS
                         }
                         delay(interval)
                         continue

@@ -22,15 +22,34 @@ enum SingBoxRunnerLifecycleTests {
             """.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
 
-        let runner = SingBoxRunner(workDir: directory, executableOverride: executable)
+        weak var lease: NSObject?
+        let runner = SingBoxRunner(workDir: directory, executableOverride: executable) { _ in
+            let session = NSObject()
+            lease = session
+            return session
+        }
         defer { runner.stopTunnel { _ in } }
         let config = directory.appendingPathComponent("active-config.json")
+        let rejecting = SingBoxRunner(workDir: directory, executableOverride: executable) { _ in
+            throw SingBoxRunner.HelperError.dnsUnavailable
+        }
+        do {
+            _ = try start(rejecting, host: "first.example")
+            throw Failure(message: "DNS activation failure must abort startup")
+        } catch let error as Failure {
+            try expect(error.message == SingBoxRunner.HelperError.dnsUnavailable.localizedDescription,
+                       "DNS activation error must reach the client")
+        }
+        rejecting.status { precondition($0["running"] as? Bool == false) }
+        try expect(!FileManager.default.fileExists(atPath: config.path), "Failed DNS setup must clean up")
         for mode in ["auto", "speed", "stability"] {
             _ = try start(runner, host: "first.example", mode: mode)
+            try expect(lease != nil, "Running tunnel must own a DNS session")
             let root = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
             let route = root?["route"] as? [String: Any]
             try expect(route?["final"] as? String == "wisp-ranked", "\(mode) must start a ranked tunnel")
             try stop(runner)
+            try expect(lease == nil, "Stopping must release DNS")
         }
         do {
             _ = try start(runner, host: "first.example", mode: "invalid")
@@ -68,6 +87,7 @@ enum SingBoxRunnerLifecycleTests {
         try expect(status["apiToken"] == nil, "A crashed child must lose its API token")
         try expect((status["lastError"] as? String)?.contains("42") == true, "Polling must preserve the exit code")
         try expect(!FileManager.default.fileExists(atPath: config.path), "A crash must remove the active config")
+        try expect(lease == nil, "Child crash must release DNS")
         print("SingBoxRunner lifecycle checks passed")
     }
 

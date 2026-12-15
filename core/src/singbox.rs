@@ -370,6 +370,14 @@ pub fn smart_config_json(
             "rules": rules
         }
     });
+    // On macOS the system resolver points back into this tunnel. Bootstrap
+    // proxy hostnames independently, without a recursive system lookup.
+    if tun_name.starts_with("utun") {
+        root["dns"]["servers"][1] = json!({
+            "type": "https", "tag": "bootstrap", "server": "1.1.1.1"
+        });
+        root["route"]["default_domain_resolver"]["server"] = json!("bootstrap");
+    }
     if !endpoints.is_empty() {
         root["endpoints"] = Value::Array(endpoints);
     }

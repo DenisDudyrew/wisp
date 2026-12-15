@@ -616,3 +616,25 @@ fn base64_encode(input: &str) -> String {
     use base64::Engine;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(input.as_bytes())
 }
+
+#[test]
+fn macos_dns_uses_exit_without_recursive_bootstrap() {
+    let uri = "socks5://proxy.example:1080";
+    for tun in ["utun9", "", "Wisp"] {
+        let config: serde_json::Value =
+            serde_json::from_str(&singbox_full_config(uri, tun).unwrap()).unwrap();
+        let servers = &config["dns"]["servers"];
+        assert_eq!(config["dns"]["final"], "remote");
+        assert_eq!(servers[0]["type"], "https");
+        assert_eq!(servers[0]["detour"], config["route"]["final"]);
+        let bootstrap = &config["route"]["default_domain_resolver"]["server"];
+        assert_eq!(bootstrap, &servers[1]["tag"]);
+        if tun == "utun9" {
+            assert_eq!(servers[1]["type"], "https");
+            assert_eq!(servers[1]["server"], "1.1.1.1");
+            assert!(servers[1].get("detour").is_none());
+        } else {
+            assert_eq!(servers[1]["type"], "local");
+        }
+    }
+}

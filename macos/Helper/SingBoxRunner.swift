@@ -1,10 +1,56 @@
 import Foundation
+import SystemConfiguration
+
+/// A temporary service belongs to this store session. Closing the session
+/// (including helper death) drops only our key, leaving DHCP and manual DNS intact.
+final class TunnelDNS {
+    static let interface = "utun9"
+    static let subnet = "172.19.0.1/30"
+    static let settings: [String: Any] = [
+        kSCPropNetDNSServerAddresses as String: ["172.19.0.2"],
+        kSCPropNetDNSSupplementalMatchDomains as String: [""],
+        kSCPropNetDNSSupplementalMatchOrders as String: [1]
+    ]
+
+    static func activate(_ process: Process) throws -> AnyObject {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while process.isRunning && !interfaceReady() && ContinuousClock.now < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        guard process.isRunning, interfaceReady(),
+              let store = SCDynamicStoreCreate(nil, "Wisp tunnel DNS" as CFString, nil, nil),
+              SCDynamicStoreAddTemporaryValue(store,
+                  "State:/Network/Service/com.denisdudyrew.wisp.tunnel/DNS" as CFString,
+                  settings as CFDictionary) else {
+            throw SingBoxRunner.HelperError.dnsUnavailable
+        }
+        return store
+    }
+
+    private static func interfaceReady() -> Bool {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let head else { return false }
+        defer { freeifaddrs(head) }
+        var cursor: UnsafeMutablePointer<ifaddrs>? = head
+        while let entry = cursor?.pointee {
+            cursor = entry.ifa_next
+            guard String(cString: entry.ifa_name) == interface,
+                  entry.ifa_flags & UInt32(IFF_UP) != 0,
+                  let address = entry.ifa_addr, address.pointee.sa_family == AF_INET else { continue }
+            let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+            return ip.s_addr == inet_addr("172.19.0.1")
+        }
+        return false
+    }
+}
 
 /// Управление процессом sing-box: запись конфига, запуск/остановка, статус.
 /// Выполняется от root внутри launchd daemon'а.
 final class SingBoxRunner: NSObject, WispHelperProtocol {
     private let workDir: URL
     private let executableOverride: URL?
+    private let activateDNS: (Process) throws -> AnyObject
+    private var dnsSession: AnyObject?
     private var process: Process?
     private var startedAt: Date?
     private var lastError: String?
@@ -12,7 +58,9 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     private let lock = NSLock()
 
     init(workDir: URL = URL(fileURLWithPath: "/Library/Application Support/Wisp", isDirectory: true),
-         executableOverride: URL? = nil) {
+         executableOverride: URL? = nil,
+         activateDNS: @escaping (Process) throws -> AnyObject = TunnelDNS.activate) {
+        self.activateDNS = activateDNS
         self.workDir = workDir
         self.executableOverride = executableOverride
     }
@@ -94,7 +142,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
         do {
             configJSON = try singboxSmartConfig(rawUris: rawURIs, selectedRawUri: selectedRawURI,
                                                 mode: mode == "manual" ? mode : "ranked", directDomains: directDomains,
-                                                proxyDomains: proxyDomains, tunName: "utun9")
+                                                proxyDomains: proxyDomains, tunName: TunnelDNS.interface)
         } catch WispError.UnsupportedTransport {
             throw HelperError.unsupportedTransport
         }
@@ -139,6 +187,12 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
             try process.run()
 
             self.process = process
+            do {
+                dnsSession = try activateDNS(process)
+            } catch {
+                try stopLocked()
+                throw error
+            }
             let now = Date()
             startedAt = now
             apiToken = token
@@ -147,7 +201,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
             return (now, token)
         } catch {
             // A failed launch must not leave the installer's active-tunnel guard behind.
-            try? FileManager.default.removeItem(at: configURL)
+            if process == nil { try? FileManager.default.removeItem(at: configURL) }
             throw error
         }
     }
@@ -206,8 +260,8 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
               let root = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let inbounds = root["inbounds"] as? [[String: Any]], inbounds.count == 1,
               let inbound = inbounds.first, inbound["type"] as? String == "tun",
-              let interfaceName = inbound["interface_name"] as? String,
-              interfaceName.range(of: #"^utun[0-9]{1,2}$"#, options: .regularExpression) != nil,
+              inbound["interface_name"] as? String == TunnelDNS.interface,
+              (inbound["address"] as? [String])?.first == TunnelDNS.subnet,
               let outbounds = root["outbounds"] as? [[String: Any]], !outbounds.isEmpty else {
             throw HelperError.invalidConfig
         }
@@ -274,6 +328,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     }
 
     private func clearTunnelLocked() {
+        dnsSession = nil
         process = nil
         startedAt = nil
         apiToken = nil
@@ -282,6 +337,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
 
     enum HelperError: LocalizedError {
         case singBoxMissing(String)
+        case dnsUnavailable
         case invalidConfig
         case unsupportedTransport
         case stopTimedOut
@@ -290,6 +346,8 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
             switch self {
             case .singBoxMissing(let path):
                 "Не найден исполняемый sing-box по пути \(path) — переустанови Wisp"
+            case .dnsUnavailable:
+                "Не удалось настроить DNS туннеля. Проверь запуск sing-box и повтори подключение."
             case .invalidConfig:
                 "Helper отклонил конфигурацию: проверка безопасности не пройдена"
             case .unsupportedTransport:

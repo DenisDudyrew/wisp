@@ -6,11 +6,11 @@ You need an Apple Silicon Mac running macOS 14 or later and administrator access
 
 ## Install the stable version
 
-1. Download [Wisp-v1.0.6.pkg](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.6/Wisp-v1.0.6.pkg) and its [SHA-256 file](https://github.com/DenisDudyrew/wisp/releases/download/v1.0.6/Wisp-v1.0.6.pkg.sha256) into the same directory.
+1. Download the PKG and matching .pkg.sha256 file from the [latest release](https://github.com/DenisDudyrew/wisp/releases/latest) into an empty directory.
 2. In that directory, run the following command and check for `OK`.
 
    ```sh
-   shasum -a 256 -c Wisp-v1.0.6.pkg.sha256
+   shasum -a 256 -c Wisp-*.pkg.sha256
    ```
 
 3. Open the package and approve installation. If macOS blocks a verified package that you trust, see [Apple's instructions](https://support.apple.com/en-us/102445) for the per-item **Open Anyway** option under **System Settings → Privacy & Security**. Leave Gatekeeper enabled.
@@ -22,7 +22,7 @@ The package installs `/Applications/Wisp.app` and registers a service in `/Libra
 
 Disconnect the VPN and quit Wisp. Run the new installer over the current installation. The installer stops if it finds an active tunnel configuration. Profiles live separately in `~/Library/Application Support/Wisp/`.
 
-For a local 1.0.7 build, use the checksum that came with that exact package. Confirm that your subscriptions and saved selection survived, then follow the [acceptance checklist](RELEASE_NOTES_v1.0.7.md).
+For a local build, use the checksum that came with that exact package. Confirm that your subscriptions and saved selection survived, then follow the [acceptance checklist](release-notes/RELEASE_NOTES_v1.0.7.md).
 
 ## Trust
 

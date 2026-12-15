@@ -398,6 +398,9 @@ enum SubscriptionFetcher {
                                bodyURL: URL, timeout: Int) -> String {
         let port = url.port ?? 443
         let resolveAddress = "\(host):\(port):\(address)"
+        // Providers can return different credentials to browsers and VPN clients.
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let client = version.map { "Wisp/\($0)" } ?? "Wisp"
         return [
             "silent",
             "show-error",
@@ -410,7 +413,7 @@ enum SubscriptionFetcher {
             "max-filesize = \(maximumBytes)",
             "proxy = \"\"",
             "noproxy = \"*\"",
-            "user-agent = \"Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605.1.15 Safari/605.1.15\"",
+            "user-agent = \"\(escapeConfig(client)) (macOS)\"",
             "header = \"Accept: text/plain, */*;q=0.8\"",
             "resolve = \"\(escapeConfig(resolveAddress))\"",
             "output = \"\(escapeConfig(bodyURL.path))\"",

@@ -1,6 +1,6 @@
 # Wisp documentation
 
-[Русский](../README.md) · [Project home](../../README.en.md) · [Stable downloads](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6)
+[Русский](../README.md) · [Project home](../../README.en.md) · [Stable downloads](https://github.com/DenisDudyrew/wisp/releases/latest)
 
 ## Using Wisp
 
@@ -20,4 +20,4 @@
 
 ## Releases
 
-[1.0.7 testing checklist](RELEASE_NOTES_v1.0.7.md) · [Version history](CHANGELOG.md) · [Roadmap](PLAN.md)
+[Release notes](release-notes/) · [Version history](CHANGELOG.md) · [Roadmap](PLAN.md)

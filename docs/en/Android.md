@@ -6,9 +6,9 @@ Package `com.denisdudyrew.wisp` supports Android 8.0 and later on arm64-v8a and 
 
 ## Install and update
 
-Download the APK and matching SHA-256 file from [stable 1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6). Verify the checksum, open the APK and approve installation. An in-place update must use the same signing certificate and a higher version code. The 1.0.7 build uses code 6.
+Download the APK and matching SHA-256 file from [the latest release](https://github.com/DenisDudyrew/wisp/releases/latest). Verify the checksum, open the APK and approve installation. An in-place update must use the same signing certificate and a higher version code.
 
-Add a server or subscription and allow the VPN connection when Android prompts you. In 1.0.7 tap the mode button for the selection menu. Tap a protocol for the address, port, transport and measurement time. Tap the next refresh time for subscription details. Long announcements and warnings expand separately.
+Add a server or subscription and allow the VPN connection when Android prompts you. Tap the mode button for the selection menu. Tap a protocol for the address, port, transport and measurement time. Tap the next refresh time for subscription details. Long announcements and warnings expand separately.
 
 JobScheduler keeps the refresh job across restarts. The provider interval defaults to 12 hours. A failed refresh preserves the last usable copy and schedules a retry after 10 minutes. Network availability and battery restrictions can delay execution.
 
