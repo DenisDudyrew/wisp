@@ -2,8 +2,10 @@ mod error;
 mod limits;
 mod model;
 mod parse;
+mod routing;
 mod singbox;
 mod subscription;
+pub use routing::*;
 
 pub use error::WispError;
 pub use model::Config;
@@ -101,6 +103,31 @@ pub fn singbox_smart_config(
     proxy_domains: Vec<String>,
     tun_name: String,
 ) -> Result<String, WispError> {
+    routed_config(
+        raw_uris,
+        selected_raw_uri,
+        mode,
+        RoutingPolicy {
+            mode: "custom".into(),
+            allow_lan: false,
+            direct_domains,
+            proxy_domains,
+            region: String::new(),
+        },
+        tun_name,
+    )
+}
+
+#[uniffi::export]
+pub fn routed_config(
+    raw_uris: Vec<String>,
+    selected_raw_uri: String,
+    mode: String,
+    policy: RoutingPolicy,
+    tun_name: String,
+) -> Result<String, WispError> {
+    let direct_domains = &policy.direct_domains;
+    let proxy_domains = &policy.proxy_domains;
     if raw_uris.is_empty() {
         return Err(WispError::InvalidUri("no proxy profiles".into()));
     }
@@ -136,17 +163,9 @@ pub fn singbox_smart_config(
     if configs.is_empty() {
         return Err(WispError::UnsupportedTransport);
     }
-    let direct_domains = normalize_route_domains(direct_domains)?;
-    let proxy_domains = normalize_route_domains(proxy_domains)?;
-    serde_json::to_string(&singbox::smart_config_json(
-        &configs,
-        Some(selected),
-        &mode,
-        &direct_domains,
-        &proxy_domains,
-        &tun_name,
-    ))
-    .map_err(|e| WispError::InvalidUri(e.to_string()))
+    let mut root = singbox::smart_config_json(&configs, Some(selected), &mode, &tun_name);
+    policy.plan()?.apply(&mut root);
+    serde_json::to_string(&root).map_err(|e| WispError::InvalidUri(e.to_string()))
 }
 
 fn normalize_route_domains(domains: Vec<String>) -> Result<Vec<String>, WispError> {
@@ -161,6 +180,14 @@ fn normalize_route_domains(domains: Vec<String>) -> Result<Vec<String>, WispErro
         })
         .filter(|domain| !domain.is_empty())
         .map(|domain| {
+            let domain = if domain.is_ascii() {
+                domain
+            } else {
+                match url::Host::parse(&domain) {
+                    Ok(url::Host::Domain(d)) => d,
+                    _ => return Err(WispError::InvalidUri("invalid domain route".into())),
+                }
+            };
             let valid = domain.len() <= 253
                 && domain.split('.').all(|label| {
                     !label.is_empty()

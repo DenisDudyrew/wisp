@@ -37,17 +37,44 @@ Acceptance requires YouTube to work on the affected network without manual IP or
 <a id="v110"></a>
 ## 1.1.0 · split tunneling
 
-- [ ] Show the app version and build number from the installed app metadata at the bottom of the Mac window and Android screen.
-- [ ] Place “created by denisdudyrew” below the version in an elegant, legible handwritten typeface.
+### Implemented in test builds
 
-- [ ] Offer full VPN, direct routing for Russian resources, VPN only for chosen resources and custom rules.
-- [ ] Add Android app exclusions and separate local network access. Explain that excluded apps bypass domain rules, including forced VPN rules.
-- [ ] For overlapping domain rules, prioritize forced VPN and show which rule applies. Warn that direct access exposes the network's public IP.
-- [ ] Make regional routing opt-in. Update domain and IP lists with rollback after failed updates.
-- [ ] Move Android settings to a dedicated screen and add a native Mac settings window with ⌘,. Group connection, security, app and support options.
-- [ ] Show the active routing mode, exception counts and LAN access. Explain conflicting rules before saving.
-- [ ] Add favorites, pinned and recent servers, country, protocol and availability filters, long-press and context menus, manual connection and details.
-- [ ] Add collapsible quota, expiry, refresh and availability information. Hide unknown values. Support renaming, expiry warnings and Android pull-to-refresh.
+macOS 1.1.0 (102) and Android 1.1.0 (8). Routing worked during manual testing. Keep the current server list. Settings and subscription cards felt crowded.
+
+- [x] Offer full VPN, direct routing for Russian resources, VPN only for chosen resources and custom rules.
+- [x] Add Android app exclusions and separate local network access. Explain that excluded apps bypass domain rules, including forced VPN rules.
+- [x] For overlapping domain rules, prioritize forced VPN and show which rule applies. Warn that direct access exposes the network's public IP.
+- [x] Make regional routing opt-in. Update domain and IP lists with rollback after failed updates.
+
+Local sing-box tests passed 104 routing checks and 112 DNS checks (A and AAAA) across four modes and both platform configurations. The tests used simulated exits and resolvers. System TUN behavior and Android app exclusions still need device testing.
+
+### UI/UX · Settings, servers and subscriptions
+
+- [x] Show the app version and build number from the installed app metadata at the bottom of the Mac window and Android screen.
+- [x] Place “created by denisdudyrew” below the version in an elegant, legible handwritten typeface.
+- [x] Use the W from the Wisp app icon for the Android Quick Settings tile.
+- [x] Move Android settings to a dedicated screen and add a native Mac settings window with ⌘,. Group connection, security, app and support options.
+- [x] Show the active routing mode, exception counts and LAN access. Explain conflicting rules before saving.
+- [x] Add favorites, pinned and recent servers, country, protocol and availability filters, long-press and context menus, manual connection and details.
+- [x] Add collapsible quota, expiry, refresh and availability information. Hide unknown values. Support renaming, expiry warnings and Android pull-to-refresh.
+
+### Follow-up work
+
+Implemented in macOS test build 103 and Android test build 9. Retest filter highlighting during live traffic updates, the `⌘,` shortcut and card height on small Android screens.
+
+- [x] **Settings access.** Add a gear button to the main screen on both platforms. On Mac, open settings in the main window with a clear way back to the server list. Keep `⌘,` as a shortcut to the same screen.
+- [x] **Settings appearance.** Match the typography, colors, spacing and controls of the main Wisp screen. Keep common actions visible and reveal additional options on demand. Retain the current sections.
+- [x] **Routing.** Simplify mode selection. Explain which destinations use the VPN and which connect directly next to each option. Keep the selected mode’s description visible. For VPN only on selected sites, explicitly state that all other public sites connect directly. Add brief guidance for domain lists, app exclusions and LAN access.
+- [x] **Version and signature.** Use smaller type and less padding on both platforms. Show `v 1.1.0` and “created by denisdudyrew” on one line, keeping the handwritten signature. Read the version from app metadata and hide the build number.
+- [x] **Mac filters.** Fix flickering and lost hover highlights. Verify that highlighting follows the pointer across items and submenus while the selected filter stays applied.
+- [x] **Subscription cards.** Reduce card height and vertical spacing. Keep the name, a short status and important warnings visible when collapsed. Expand to show usage, expiration and refresh details. Check how many servers fit in a narrow Mac window and on a small Android screen.
+
+### After the second test round
+
+- [x] Preview up to two lines of subscription text on Mac and Android. Use an ellipsis to expand the message and details, and an up chevron to collapse them. Place the ellipsis in the header when there is no message.
+- [x] Remove subscription renaming and preserve previously saved names.
+- [x] Match Android settings to the Mac layout and styling. Keep Android app exclusions, notifications, widgets and Quick Settings tile controls.
+- [x] Keep the server switch notification toggle only in Settings → App on both Mac and Android.
 
 Acceptance requires predictable IPv4, IPv6 and DNS routing for each rule.
 
@@ -62,8 +89,15 @@ Today the automatic modes share a ranking. [Current check intervals](ARCHITECTUR
 - [ ] Add on-demand internet, DNS and service tests for YouTube, Telegram, Instagram and ChatGPT. Report the failing stage and timing. Test YouTube home page and direct video playback separately.
 - [ ] Preview sanitized diagnostics before copying. Include OS and Wisp versions, helper and tunnel state, probes, failures and switching reasons. Exclude server addresses, UUIDs, keys, tokens and subscription URLs.
 - [ ] Add an Android mode sheet and Mac tooltips, a preferred Auto server separate from favorites, and stability details only when enough history exists.
+- [ ] On macOS and Android, move subscription import and update errors and warnings from subscription cards into pop-up notifications styled like “Subscription updated”. For skipped servers, keep the reason, count and line numbers.
+- [ ] On macOS and Android, keep the last measured latency visible next to each server until the next manual or automatic check returns a result. The value should stay visible after five seconds and while a new check is running.
 
 A single site's failure must be distinguishable from a tunnel failure. Additional service probes default to off.
+
+## After 1.2.0 · TikTok video
+
+- [ ] Create a 20–25 second vertical video with motion graphics, voiceover and captions. Show how Smart Engine 2.0 selects a server and Wisp connects to it on macOS and Android.
+- [ ] Show the [Wisp repository](https://github.com/DenisDudyrew/wisp) URL in the closing shot and include a link when publishing.
 
 <a id="v130"></a>
 ## 1.3.0 · connection protection, network profiles and power
@@ -93,5 +127,7 @@ Acceptance requires migration without manually recreating rules.
 - [ ] Bring subscription import, Smart Engine, routing, diagnostics and recovery to Windows.
 - [ ] Clean up owned routes and DNS settings on stop and uninstall. Document platform differences.
 - [ ] Align [design tokens](UX.md), quality indicators and states while preserving native controls, keyboard access, screen readers and large text.
+
+## What stays in place
 
 Keep native clients, Rust, sing-box, one-click connection and local history. Cloud accounts, telemetry, AI features and engine replacement are outside this plan. GitHub Actions builds remain manual pending a separate quota review in January 2027.

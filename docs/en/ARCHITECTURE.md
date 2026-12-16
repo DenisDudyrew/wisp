@@ -31,7 +31,7 @@ flowchart LR
     Lib -->|Direct rule| Site
 ```
 
-On macOS, `macos/Wisp` owns the UI, settings, monitoring and selection. `macos/Shared` contains storage, the subscription fetcher and XPC contracts. `macos/Helper` validates callers and parameters, builds configuration using the Rust core and manages sing-box. The helper service is `com.denisdudyrew.wisp.helper.v5`. The app bundle contains the helper and engine. System configuration and helper logs live under `/Library/Application Support/Wisp/`.
+On macOS, `macos/Wisp` owns the UI, settings, monitoring and selection. `macos/Shared` contains storage, the subscription fetcher and XPC contracts. `macos/Helper` validates callers and parameters, builds configuration using the Rust core and manages sing-box. The helper service is `com.denisdudyrew.wisp.helper.v6`. The app bundle contains the helper and engine. System configuration and helper logs live under `/Library/Application Support/Wisp/`.
 
 Android uses UniFFI from Kotlin. The foreground service controls libbox and the VPN interface. The experimental Windows client calls a Rust CLI from WPF and starts a separate sing-box process.
 
@@ -109,8 +109,21 @@ The speed display reports current traffic. Interactive latency checks use HTTPS 
 
 TUN uses `auto_route` and `strict_route`. For recognized domains, forced VPN rules take precedence over direct rules, followed by the default exit. A direct destination sees the network's public IP.
 
-On macOS 1.0.8 the helper waits for the tunnel address on `utun9` and registers a temporary supplemental DNS service. System lookups for public domains default to `172.19.0.2`. sing-box forwards them to `8.8.8.8` over HTTPS through the selected exit. The engine uses direct DoH to `1.1.1.1` for bootstrap resolution, so hostname-based servers require access to this resolver.
+In 1.1.0 the core uses the same policy for domain previews and sing-box. Existing custom lists remain active on upgrade. Empty lists send all traffic through the VPN. Changes apply at tunnel startup.
 
-The helper closes the temporary session when sing-box stops. Persistent network settings stay unchanged. More specific system rules and apps with independent DoH can take other paths. Direct routing alone does not switch the resolver. [Routing roadmap](PLAN.md#v110)
+| Mode | Through the VPN | Direct |
+| --- | --- | --- |
+| `all` | All destinations | Only separately enabled LAN and app exclusions |
+| `russia` | Other destinations and forced VPN domains | Russian domains and IP networks |
+| `selected` | Selected domains and Wisp probes | Other public destinations |
+| `custom` | Forced VPN domains and the default route | User-defined direct domains |
+
+Android excludes whole apps before domain matching, including forced VPN rules. Inside the tunnel forced VPN rules win even over more specific direct domains. Wisp probes use the VPN. The LAN setting controls direct routing for private addresses, `.local` and `.home.arpa`.
+
+Only in `russia` mode, the client refreshes the MetaCubeX [domains](https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ru.json) and [IP ranges](https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/ru.json) together at startup when the cache is over 24 hours old. Failure preserves the last validated pair. Without a cache, only `.ru`, `.su` and `.рф` are used.
+
+On macOS the helper waits for the tunnel address on `utun9` and registers a temporary supplemental DNS service. System lookups for public domains default to `172.19.0.2`. sing-box forwards them to `8.8.8.8` over HTTPS through the selected exit. The engine uses direct DoH to `1.1.1.1` for bootstrap resolution, so hostname-based servers require access to this resolver.
+
+The helper closes the temporary session when sing-box stops. Persistent network settings stay unchanged. More specific system rules and apps with independent DoH can take other paths. Direct domain rules use direct DNS through DoH on macOS or the underlying network on Android. IP rules can only decide after resolution. The preview sets `depends_on_ip` when an address may change the result. [Routing roadmap](PLAN.md#v110)
 
 Run `scripts/check-macos-dns.sh connected` while connected and `scripts/check-macos-dns.sh disconnected` after disconnecting. These system DNS and HTTP checks run separately from Smart Engine. Verify the feed and video playback in a browser.

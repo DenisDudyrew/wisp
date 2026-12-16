@@ -71,7 +71,7 @@ targets:
       - path: Generated
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.helper.v5
+        PRODUCT_BUNDLE_IDENTIFIER: com.denisdudyrew.wisp.helper.v6
         PRODUCT_NAME: com.denisdudyrew.wisp.helper
         INFOPLIST_FILE: Helper/Info.plist
         LIBRARY_SEARCH_PATHS: $(inherited) "$(SRCROOT)/Frameworks"

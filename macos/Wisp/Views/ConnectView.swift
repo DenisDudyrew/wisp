@@ -11,6 +11,7 @@ struct ConnectView: View {
     let showsAction: Bool
     let narrow: Bool
     var wide = false
+    var openSettings: (() -> Void)?
 
     private var vpnState: VPNManager.State { state.vpn.state }
     private var isConnected: Bool { vpnState == .on }
@@ -144,6 +145,16 @@ struct ConnectView: View {
                 .accessibilityLabel(actionTitle)
                 .help(actionTitle)
                 .opacity(showsAction ? 1 : 0)
+                if let openSettings {
+                    Button(action: openSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(Lime.acid)
+                            .frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Настройки").help("Настройки (⌘,)")
+                }
             }
             .frame(height: 32)
 

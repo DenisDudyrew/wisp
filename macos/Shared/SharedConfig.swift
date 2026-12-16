@@ -8,6 +8,8 @@ enum SharedConfig {
     enum DefaultsKey {
         static let selectedConfigId = "selectedConfigId"
         static let smartMode = "smartMode"
+        static let routingMode = "routingMode"
+        static let allowLAN = "allowLAN"
         static let directDomains = "directDomains"
         static let proxyDomains = "proxyDomains"
         static let connectOnDemand = "connectOnDemand"

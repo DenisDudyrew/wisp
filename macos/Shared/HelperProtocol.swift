@@ -4,8 +4,8 @@ import Foundation
 /// Должен совпадать с Label в plist нового Wisp helper'а.
 // Bump when the helper protocol or registered executable path changes so a
 // previously installed launchd job cannot keep serving an older implementation.
-let kWispHelperMachService = "com.denisdudyrew.wisp.helper.v5"
-let kWispHelperBundleId = "com.denisdudyrew.wisp.helper.v5"
+let kWispHelperMachService = "com.denisdudyrew.wisp.helper.v6"
+let kWispHelperBundleId = "com.denisdudyrew.wisp.helper.v6"
 
 /// Bundle id основного приложения: helper принимает XPC-соединения только от него.
 let kWispAppBundleId = "com.denisdudyrew.wisp.app"
@@ -18,6 +18,7 @@ protocol WispHelperProtocol {
     /// sing-box конфиг, затем запускает туннель. Конфиг от приложения не доверяем.
     func startTunnel(_ rawURIs: [String], selectedRawURI: String, mode: String,
                      directDomains: [String], proxyDomains: [String],
+                     routingMode: String, allowLAN: Bool, region: String,
                      withReply reply: @escaping (String?, Date?, String?) -> Void)
 
     /// Останавливает туннель (SIGTERM sing-box — маршруты и utun убираются ядром).

@@ -246,8 +246,6 @@ pub fn full_config_json(cfg: &Config, tun_name: &str) -> Value {
         std::slice::from_ref(cfg),
         Some(&cfg.raw_uri),
         "manual",
-        &[],
-        &[],
         tun_name,
     )
 }
@@ -258,8 +256,6 @@ pub fn smart_config_json(
     configs: &[Config],
     selected_raw_uri: Option<&str>,
     mode: &str,
-    direct_domains: &[String],
-    proxy_domains: &[String],
     tun_name: &str,
 ) -> Value {
     // WireGuard endpoints cannot join sing-box URL-test groups. They remain
@@ -309,31 +305,10 @@ pub fn smart_config_json(
         json!({ "type": "direct", "tag": "direct" }),
         json!({ "type": "block", "tag": "block" }),
     ]);
-    let mut rules = vec![
+    let rules = vec![
         json!({ "action": "sniff" }),
         json!({ "protocol": "dns", "action": "hijack-dns" }),
     ];
-    let direct_domains: Vec<&str> = direct_domains
-        .iter()
-        .map(|d| d.trim().trim_start_matches('.'))
-        .filter(|d| !d.is_empty())
-        .collect();
-    let proxy_domains: Vec<&str> = proxy_domains
-        .iter()
-        .map(|d| d.trim().trim_start_matches('.'))
-        .filter(|d| !d.is_empty())
-        .collect();
-    if !proxy_domains.is_empty() {
-        rules.push(
-            json!({ "domain_suffix": proxy_domains, "action": "route", "outbound": final_tag }),
-        );
-    }
-    if !direct_domains.is_empty() {
-        rules.push(
-            json!({ "domain_suffix": direct_domains, "action": "route", "outbound": "direct" }),
-        );
-    }
-
     let mut root = json!({
         // Avoid recording destination metadata and connection activity in root logs.
         "log": { "level": "warn", "timestamp": true },

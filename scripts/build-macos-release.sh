@@ -81,7 +81,7 @@ scripts/check-protocol-configs.sh
 
 APP="$WORK/build/Build/Products/Release/Wisp.app"
 LAUNCH_SERVICES="$APP/Contents/Library/LaunchServices"
-HELPER_ID=com.denisdudyrew.wisp.helper.v5
+HELPER_ID=com.denisdudyrew.wisp.helper.v6
 HELPER="$LAUNCH_SERVICES/com.denisdudyrew.wisp.helper"
 LICENSES="$APP/Contents/Resources/Licenses"
 mkdir -p "$LICENSES"

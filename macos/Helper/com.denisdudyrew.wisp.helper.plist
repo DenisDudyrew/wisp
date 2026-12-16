@@ -3,14 +3,14 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.denisdudyrew.wisp.helper.v5</string>
+	<string>com.denisdudyrew.wisp.helper.v6</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/Applications/Wisp.app/Contents/Library/LaunchServices/com.denisdudyrew.wisp.helper</string>
 	</array>
 	<key>MachServices</key>
 	<dict>
-		<key>com.denisdudyrew.wisp.helper.v5</key>
+		<key>com.denisdudyrew.wisp.helper.v6</key>
 		<true/>
 	</dict>
 	<key>RunAtLoad</key>

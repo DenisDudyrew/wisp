@@ -5,8 +5,9 @@ import android.app.Activity
 import android.content.ClipboardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.net.VpnService
+import androidx.core.content.edit
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -23,7 +24,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -48,7 +49,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WispScreen() {
     val context = LocalContext.current
@@ -100,11 +101,11 @@ private fun WispScreen() {
     var offlineTimes by remember { mutableStateOf(emptyMap<String, Long>()) }
     var offlineProgress by remember { mutableStateOf<ProbeProgress?>(null) }
     var offlineScan by remember { mutableStateOf<Job?>(null) }
-    var collapsedGroups by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var collapsedGroups by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var searchText by rememberSaveable { mutableStateOf("") }
     var refreshingSubscriptions by remember { mutableStateOf(emptySet<String>()) }
@@ -118,6 +119,11 @@ private fun WispScreen() {
     var pushBusy by remember { mutableStateOf(false) }
     var enablePushAfterPermission by remember { mutableStateOf(false) }
     val snackbars = remember { SnackbarHostState() }
+
+    fun setPointNotifications(enabled: Boolean) {
+        notifyPointSwitch = enabled
+        preferences.edit { putBoolean(WispVpnService.NOTIFY_POINT_SWITCH, enabled) }
+    }
 
     fun setPush(enabled: Boolean) {
         pushBusy = true
@@ -142,7 +148,7 @@ private fun WispScreen() {
             if (Build.VERSION.SDK_INT >= 33 && !WispNotifications.permitted(context) &&
                 !preferences.getBoolean("asked-notifications", false)
             ) {
-                preferences.edit().putBoolean("asked-notifications", true).apply()
+                preferences.edit { putBoolean("asked-notifications", true) }
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } catch (_: RuntimeException) {
@@ -167,7 +173,7 @@ private fun WispScreen() {
     fun select(id: String?) {
         if (selectedId == id) return
         selectedId = id
-        preferences.edit().putString("selected-point", id).apply()
+        preferences.edit { putString("selected-point", id) }
     }
 
     suspend fun persist(updated: Profiles) {
@@ -328,33 +334,78 @@ private fun WispScreen() {
     val pings = if (vpn.status.running) vpn.pings else offlinePings
     val probeProgress = if (vpn.status.running) vpn.probeProgress else offlineProgress
     val query = searchText.trim()
-    val searching = query.isNotEmpty()
-    val groups = remember(profiles, sort, pings, query) {
+    var filters by rememberSaveable(stateSaver = PointFilters.saver) { mutableStateOf(PointFilters()) }
+    var filterDialog by remember { mutableStateOf(false) }
+    var favorites by remember { mutableStateOf(preferences.getStringSet("favorites", emptySet()).orEmpty().toSet()) }
+    var pinned by remember { mutableStateOf(preferences.getStringSet("pinned", emptySet()).orEmpty().toSet()) }
+    // Keep names saved in earlier builds.
+    val aliases = remember(profiles.subscriptions) {
+        profiles.subscriptions.associate { it.id to preferences.getString("alias-" + it.id, null) }
+    }
+    val recent = remember(vpn.status, vpn.point?.id) { preferences.getString("recent", "").orEmpty().split(',') }
+    val times = if (vpn.status.running) vpn.measuredAt else offlineTimes
+    val searching = query.isNotEmpty() || filters.active
+    val groups = remember(profiles, sort, pings, query, filters, favorites, pinned, recent, times, aliases) {
         val byName = compareBy<ConfigInfo> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id }
-        val order = if (sort == "latency") compareBy<ConfigInfo> { pings[it.id] ?: Int.MAX_VALUE }.then(byName) else byName
+        val base = if (sort == "latency") compareBy<ConfigInfo> { pings[it.id] ?: Int.MAX_VALUE }.then(byName) else byName
+        val order = if (filters.collection == "Недавние") compareBy<ConfigInfo> { recent.indexOf(it.id) }
+            else compareByDescending<ConfigInfo> { it.id in pinned }.then(base)
         fun matching(source: Subscription?, points: List<ConfigInfo>) = points
             .distinctBy { it.id }
             .filter { point ->
-                query.isEmpty() || source?.name?.contains(query, ignoreCase = true) == true ||
+                filters.accepts(point, favorites, recent, pings[point.id], point.id in times) &&
+                    (query.isEmpty() || (aliases[source?.id] ?: source?.name)?.contains(query, ignoreCase = true) == true ||
                     point.name.contains(query, ignoreCase = true) || point.protocol.contains(query, ignoreCase = true) ||
-                    point.server.contains(query, ignoreCase = true)
+                    point.server.contains(query, ignoreCase = true))
             }.sortedWith(order)
 
         buildList {
             profiles.subscriptions.forEach { subscription ->
                 val points = matching(subscription, subscription.configs)
-                if (points.isNotEmpty() || query.isEmpty()) add(PointGroup(subscription.id, subscription, points))
+                if (points.isNotEmpty() || !searching) add(PointGroup(subscription.id, subscription, points))
             }
             val standalone = matching(null, profiles.standalone)
             if (standalone.isNotEmpty()) add(PointGroup("manual", null, standalone))
         }
     }
 
+    val listState = rememberLazyListState()
     MaterialTheme(colorScheme = Lime.scheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (showSettings) {
+                Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+                    SettingsScreen(
+                        vpn.status.running,
+                        WispPush.configured(app), pushEnabled, pushBusy,
+                        notifyPointSwitch = notifyPointSwitch,
+                        onNotifyPointSwitch = ::setPointNotifications,
+                        togglePush = { enabled ->
+                            if (enabled && Build.VERSION.SDK_INT >= 33 && !WispNotifications.permitted(context)) {
+                                enablePushAfterPermission = true
+                                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else setPush(enabled)
+                        },
+                        notificationSettings = {
+                            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                        },
+                        pinWidget = { compact ->
+                            WispControls.requestWidget(context, compact) {
+                                message = "Зажми пустое место на главном экране и выбери виджет Wisp"
+                            }
+                        },
+                        addTile = {
+                            WispControls.requestTile(context) { message = it }
+                        },
+                        dismiss = { showSettings = false },
+                        support = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "https://github.com/DenisDudyrew/wisp/issues/new".toUri())) }
+                                .onFailure { message = "Не удалось открыть страницу поддержки" }
+                        },
+                    )
+                    SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter))
+                }
+            } else BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val narrow = maxWidth < 370.dp
-                val listState = rememberLazyListState()
                 val compactThreshold = with(LocalDensity.current) { 72.dp.roundToPx() }
                 val compact by remember(listState, compactThreshold) {
                     derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset >= compactThreshold }
@@ -385,132 +436,163 @@ private fun WispScreen() {
                             if (narrow) PowerIcon(Modifier.size(18.dp), LocalContentColor.current)
                             else Text(buttonLabel)
                         }
-                        TextButton(onClick = { showSettings = true }) { Text("Настройки") }
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_settings), "Настройки", tint = Lime.acid)
+                        }
                     }
                     HorizontalDivider(color = Lime.line)
 
                     Box(Modifier.weight(1f)) {
-                        LazyColumn(
-                            Modifier.fillMaxSize(),
-                            state = listState,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        PullToRefreshBox(
+                            isRefreshing = refreshingSubscriptions.isNotEmpty(),
+                            onRefresh = { scope.launch { refreshSubscriptions(profiles.subscriptions, true) } },
+                            modifier = Modifier.fillMaxSize(),
                         ) {
-                            item(key = "connect") {
-                                ConnectionPanel(vpn, profiles.points.firstOrNull { it.id == selectedId }?.name, canToggle, buttonLabel, ::toggleVpn)
-                            }
-                            item(key = "mode") {
-                                ModePicker(
-                                    mode, canChange, notifyPointSwitch,
-                                    onNotifyPointSwitch = { enabled ->
-                                        notifyPointSwitch = enabled
-                                        preferences.edit().putBoolean(WispVpnService.NOTIFY_POINT_SWITCH, enabled).apply()
-                                    },
-                                    changeMode = { value ->
-                                        if (mode != value) {
-                                            mode = value
-                                            preferences.edit().putString("mode", value).apply()
-                                            WispVpnService.reload(context)
-                                        }
-                                    },
-                                )
-                            }
-                            if (mode == "manual" && selectedId == null && !loading && profiles.points.isNotEmpty()) {
-                                item { Text(SubscriptionUpdates.MISSING, color = Lime.amber) }
-                            }
-                            item(key = "points") {
-                                PointsHeading(
-                                    sort = sort,
-                                    enabled = canChange && profiles.points.isNotEmpty(),
-                                    canCheck = profiles.points.isNotEmpty() && (!vpn.status.running || vpn.status == VpnStatus.CONNECTED),
-                                    progress = probeProgress,
-                                    onCheck = ::checkPings,
-                                    showSearch = showSearch,
-                                    toggleSearch = {
-                                        showSearch = !showSearch
-                                        if (!showSearch) searchText = ""
-                                    },
-                                    refreshAll = if (profiles.subscriptions.isNotEmpty()) {
-                                        { scope.launch { refreshSubscriptions(profiles.subscriptions, true) } }
-                                    } else null,
-                                    changeSort = { order ->
-                                        sort = order
-                                        preferences.edit().putString("point-sort", order).apply()
-                                    },
-                                )
-                            }
-                            if (showSearch) {
-                                item(key = "search") {
-                                    val focus = remember { FocusRequester() }
-                                    OutlinedTextField(
-                                        searchText, { searchText = it },
-                                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                                        singleLine = true, label = { Text("Имя, протокол или адрес") },
-                                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
-                                        ),
-                                    )
-                                    LaunchedEffect(Unit) { focus.requestFocus() }
+                            LazyColumn(
+                                Modifier.fillMaxSize(),
+                                state = listState,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item(key = "connect") {
+                                    ConnectionPanel(vpn, profiles.points.firstOrNull { it.id == selectedId }?.name, canToggle, buttonLabel, ::toggleVpn)
                                 }
-                            }
-                            if (searching && groups.isEmpty()) {
-                                item(key = "no-search-results") {
-                                    Text("Точки не найдены", Modifier.fillMaxWidth().padding(24.dp),
-                                        color = Lime.textMuted, textAlign = TextAlign.Center)
-                                }
-                            }
-                            if (profiles.points.isEmpty()) {
-                                item(key = "empty") {
-                                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                        if (loading) CircularProgressIndicator()
-                                        else Text(
-                                            storeError ?: "Добавь ссылку на точку или подписку, чтобы подключить VPN.",
-                                            textAlign = TextAlign.Center,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                            groups.forEach { group ->
-                                val source = group.subscription
-                                val expanded = searching || group.id !in collapsedGroups
-                                item(key = "group-${group.id}") {
-                                    PointGroupHeader(
-                                        source = source,
-                                        count = group.points.size,
-                                        expanded = expanded,
-                                        searching = searching,
-                                        enabled = canChange,
-                                        refreshing = group.id in refreshingSubscriptions,
-                                        toggle = { toggleGroup(group.id) },
-                                        openSupport = { url ->
-                                            try {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                            } catch (_: ActivityNotFoundException) {
-                                                message = "Не удалось открыть ссылку поддержки"
-                                            } catch (_: SecurityException) {
-                                                message = "Не удалось открыть ссылку поддержки"
+                                item(key = "mode") {
+                                    ModePicker(
+                                        mode, canChange,
+                                        changeMode = { value ->
+                                            if (mode != value) {
+                                                mode = value
+                                                preferences.edit { putString("mode", value) }
+                                                WispVpnService.reload(context)
                                             }
                                         },
-                                        refresh = { if (source != null) scope.launch { refreshSubscriptions(listOf(source), true) } },
-                                        delete = { deleteSubscription = source },
                                     )
                                 }
-                                if (expanded) {
-                                    items(group.points, key = { "point-${group.id}-${it.id}" }) { point ->
-                                        val active = vpn.status == VpnStatus.CONNECTED && vpn.point?.id == point.id
-                                        val selected = selectedId == point.id
-                                        val checking = vpn.point?.id == point.id &&
-                                            (vpn.status == VpnStatus.SEARCHING || vpn.status == VpnStatus.RECOVERING)
-                                        PointRow(
-                                            point, active, selected, checking, canChange, pings[point.id],
-                                            measuredAt = (if (vpn.status.running) vpn.measuredAt else offlineTimes)[point.id],
-                                            choose = {
-                                                val changed = selectedId != point.id
-                                                select(point.id)
-                                                if (changed && mode == "manual") WispVpnService.reload(context)
-                                            },
-                                            delete = if (source == null) { { deletePoint = point } } else null,
+                                if (mode == "manual" && selectedId == null && !loading && profiles.points.isNotEmpty()) {
+                                    item { Text(SubscriptionUpdates.MISSING, color = Lime.amber) }
+                                }
+                                item(key = "points") {
+                                    PointsHeading(
+                                        sort = sort,
+                                        filters = { filterDialog = true },
+                                        enabled = canChange && profiles.points.isNotEmpty(),
+                                        canCheck = profiles.points.isNotEmpty() && (!vpn.status.running || vpn.status == VpnStatus.CONNECTED),
+                                        progress = probeProgress,
+                                        onCheck = ::checkPings,
+                                        showSearch = showSearch,
+                                        toggleSearch = {
+                                            showSearch = !showSearch
+                                            if (!showSearch) searchText = ""
+                                        },
+                                        refreshAll = if (profiles.subscriptions.isNotEmpty()) {
+                                            { scope.launch { refreshSubscriptions(profiles.subscriptions, true) } }
+                                        } else null,
+                                        changeSort = { order ->
+                                            sort = order
+                                            preferences.edit { putString("point-sort", order) }
+                                        },
+                                    )
+                                }
+                                if (filters.active) item {
+                                    InputChip(selected = true, onClick = { filters = PointFilters() },
+                                        label = { Text(filters.label + "  ×") })
+                                }
+                                if (showSearch) {
+                                    item(key = "search") {
+                                        val focus = remember { FocusRequester() }
+                                        OutlinedTextField(
+                                            searchText, { searchText = it },
+                                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                                            singleLine = true, label = { Text("Имя, протокол или адрес") },
+                                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                                            ),
                                         )
+                                        LaunchedEffect(Unit) { focus.requestFocus() }
+                                    }
+                                }
+                                if (searching && groups.isEmpty()) {
+                                    item(key = "no-search-results") {
+                                        Text("Точки не найдены", Modifier.fillMaxWidth().padding(24.dp),
+                                            color = Lime.textMuted, textAlign = TextAlign.Center)
+                                    }
+                                }
+                                if (profiles.points.isEmpty()) {
+                                    item(key = "empty") {
+                                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                            if (loading) CircularProgressIndicator()
+                                            else Text(
+                                                storeError ?: "Добавь ссылку на точку или подписку, чтобы подключить VPN.",
+                                                textAlign = TextAlign.Center,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                                groups.forEach { group ->
+                                    val source = group.subscription
+                                    val expanded = searching || group.id !in collapsedGroups
+                                    item(key = "group-${group.id}") {
+                                        PointGroupHeader(
+                                            source = source,
+                                            count = group.points.size,
+                                            alias = aliases[group.id],
+                                            availability = source?.configs?.distinctBy { it.id }?.filter { it.id in times }
+                                                ?.takeIf { it.isNotEmpty() }?.let { checked ->
+                                                    "Доступно ${checked.count { pings[it.id] != null }} из ${checked.size} проверенных"
+                                                },
+                                            expanded = expanded,
+                                            searching = searching,
+                                            enabled = canChange,
+                                            refreshing = group.id in refreshingSubscriptions,
+                                            toggle = { toggleGroup(group.id) },
+                                            openSupport = { url ->
+                                                try {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                                                } catch (_: ActivityNotFoundException) {
+                                                    message = "Не удалось открыть ссылку поддержки"
+                                                } catch (_: SecurityException) {
+                                                    message = "Не удалось открыть ссылку поддержки"
+                                                }
+                                            },
+                                            refresh = { if (source != null) scope.launch { refreshSubscriptions(listOf(source), true) } },
+                                            delete = { deleteSubscription = source },
+                                        )
+                                    }
+                                    if (expanded) {
+                                        items(group.points, key = { "point-${group.id}-${it.id}" }) { point ->
+                                            val active = vpn.status == VpnStatus.CONNECTED && vpn.point?.id == point.id
+                                            val selected = selectedId == point.id
+                                            val checking = vpn.point?.id == point.id &&
+                                                (vpn.status == VpnStatus.SEARCHING || vpn.status == VpnStatus.RECOVERING)
+                                            PointRow(
+                                                point, active, selected, checking, canChange, pings[point.id],
+                                                measuredAt = times[point.id],
+                                                automatic = mode != "manual",
+                                                favorite = point.id in favorites,
+                                                pinned = point.id in pinned,
+                                                toggleFavorite = {
+                                                    favorites = favorites.toggle(point.id)
+                                                    preferences.edit { putStringSet("favorites", favorites) }
+                                                },
+                                                togglePin = {
+                                                    pinned = pinned.toggle(point.id)
+                                                    preferences.edit { putStringSet("pinned", pinned) }
+                                                },
+                                                manual = {
+                                                    select(point.id)
+                                                    mode = "manual"
+                                                    preferences.edit { putString("mode", mode) }
+                                                    if (vpn.status.running) WispVpnService.reload(context) else toggleVpn()
+                                                },
+                                                choose = {
+                                                    val changed = selectedId != point.id
+                                                    select(point.id)
+                                                    if (changed && mode == "manual") WispVpnService.reload(context)
+                                                },
+                                                delete = if (source == null) { { deletePoint = point } } else null,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -524,18 +606,25 @@ private fun WispScreen() {
                             ) { Text(data.visuals.message) }
                         }
                     }
-                    Button(
-                        onClick = {
-                            importError = null
-                            showImport = true
-                        },
-                        enabled = canChange && storeError == null,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                    ) { Text("Добавить точку или подписку") }
+                    Column {
+                        Button(
+                            onClick = {
+                                importError = null
+                                showImport = true
+                            },
+                            enabled = canChange && storeError == null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Добавить точку или подписку") }
+                        WispSignature()
+                    }
                 }
             }
         }
 
+        if (filterDialog) FilterDialog(profiles.points, filters, { filterDialog = false }) {
+            filters = it
+            filterDialog = false
+        }
         if (showImport) {
             AlertDialog(
                 onDismissRequest = { if (!busy) showImport = false },
@@ -566,43 +655,6 @@ private fun WispScreen() {
             )
         }
 
-        if (showSettings) {
-            SettingsDialog(
-                preferences.getString("direct-domains", "").orEmpty(),
-                preferences.getString("proxy-domains", "").orEmpty(),
-                WispPush.configured(app), pushEnabled, pushBusy,
-                togglePush = { enabled ->
-                    if (enabled && Build.VERSION.SDK_INT >= 33 && !WispNotifications.permitted(context)) {
-                        enablePushAfterPermission = true
-                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else setPush(enabled)
-                },
-                notificationSettings = {
-                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                },
-                pinWidget = { compact ->
-                    showSettings = false
-                    WispControls.requestWidget(context, compact) {
-                        message = "Зажми пустое место на главном экране и выбери виджет Wisp"
-                    }
-                },
-                addTile = {
-                    showSettings = false
-                    WispControls.requestTile(context) { message = it }
-                },
-                dismiss = { showSettings = false },
-                save = { direct, proxy ->
-                    if (direct != preferences.getString("direct-domains", "").orEmpty() ||
-                        proxy != preferences.getString("proxy-domains", "").orEmpty()
-                    ) {
-                        preferences.edit().putString("direct-domains", direct).putString("proxy-domains", proxy).apply()
-                        WispVpnService.reload(context)
-                    }
-                    showSettings = false
-                },
-            )
-        }
-
         val lastWarning = if (vpn.status.running) "Точек больше не останется. VPN отключится."
             else "Точек больше не останется. Для подключения придётся добавить новую."
         deletePoint?.let { point ->
@@ -614,7 +666,7 @@ private fun WispScreen() {
         }
         deleteSubscription?.let { source ->
             val last = profiles.standalone.isEmpty() && profiles.subscriptions.none { it.url != source.url && it.configs.isNotEmpty() }
-            DeleteDialog(source.name, if (last) lastWarning else "Точки из других источников останутся в списке.", { deleteSubscription = null }) {
+            DeleteDialog(aliases[source.id] ?: source.name, if (last) lastWarning else "Точки из других источников останутся в списке.", { deleteSubscription = null }) {
                 deleteSubscription = null
                 delete(profiles.copy(subscriptions = profiles.subscriptions.filterNot { it.url == source.url }))
             }
@@ -730,43 +782,27 @@ private fun vpnButtonColors(connected: Boolean): ButtonColors {
 private fun ModePicker(
     mode: String,
     enabled: Boolean,
-    notifyPointSwitch: Boolean,
-    onNotifyPointSwitch: (Boolean) -> Unit,
     changeMode: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var expanded by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box {
-            OutlinedCard(
-                onClick = { expanded = true }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.outlinedCardColors(containerColor = Lime.segment),
-                border = BorderStroke(1.dp, Lime.line),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Режим подключения", Modifier.weight(1f), color = colors.onSurface)
-                    Text(modes.getValue(mode), color = Lime.acid)
-                    WispIcon(Glyph.DOWN, Lime.acid, Modifier.padding(start = 8.dp).size(14.dp))
-                }
-            }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                modes.forEach { (value, label) ->
-                    DropdownMenuItem(text = { Text(if (mode == value) "✓ $label" else label) },
-                        onClick = { expanded = false; changeMode(value) })
-                }
+    Box {
+        OutlinedCard(
+            onClick = { expanded = true }, enabled = enabled,
+            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.outlinedCardColors(containerColor = Lime.segment),
+            border = BorderStroke(1.dp, Lime.line),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Режим подключения", Modifier.weight(1f), color = colors.onSurface)
+                Text(modes.getValue(mode), color = Lime.acid)
+                WispIcon(Glyph.DOWN, Lime.acid, Modifier.padding(start = 8.dp).size(14.dp))
             }
         }
-        if (mode != "manual") {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 40.dp).toggleable(
-                    value = notifyPointSwitch, role = Role.Checkbox, onValueChange = onNotifyPointSwitch,
-                ).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Checkbox(notifyPointSwitch, onCheckedChange = null)
-                Text("Уведомлять о смене активной точки", color = Lime.chipText, style = MaterialTheme.typography.bodySmall)
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            modes.forEach { (value, label) ->
+                DropdownMenuItem(text = { Text(if (mode == value) "✓ $label" else label) },
+                    onClick = { expanded = false; changeMode(value) })
             }
         }
     }
@@ -775,6 +811,7 @@ private fun ModePicker(
 @Composable
 private fun PointsHeading(
     sort: String,
+    filters: () -> Unit,
     enabled: Boolean,
     canCheck: Boolean,
     progress: ProbeProgress?,
@@ -800,7 +837,7 @@ private fun PointsHeading(
         Box {
             IconButton(
                 onClick = { sortMenu = true }, enabled = enabled,
-                modifier = Modifier.semantics { contentDescription = "Сортировка точек" },
+                modifier = Modifier.semantics { contentDescription = "Фильтры и сортировка" },
             ) {
                 Canvas(Modifier.size(18.dp)) {
                     for (line in 0..2) {
@@ -810,6 +847,8 @@ private fun PointsHeading(
                 }
             }
             DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                DropdownMenuItem(text = { Text("Фильтры") }, onClick = { sortMenu = false; filters() })
+                HorizontalDivider()
                 mapOf("name" to "По имени", "latency" to "По задержке").forEach { (value, label) ->
                     DropdownMenuItem(
                         text = { Text(label, color = if (sort == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) },
@@ -831,86 +870,6 @@ private fun DeleteDialog(name: String, detail: String, dismiss: () -> Unit, conf
         confirmButton = { TextButton(onClick = confirm) { Text("Удалить") } },
         dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } },
     )
-}
-
-@Composable
-private fun SettingsDialog(
-    savedDirect: String,
-    savedProxy: String,
-    pushConfigured: Boolean,
-    pushEnabled: Boolean,
-    pushBusy: Boolean,
-    togglePush: (Boolean) -> Unit,
-    notificationSettings: () -> Unit,
-    pinWidget: (Boolean) -> Unit,
-    addTile: () -> Unit,
-    dismiss: () -> Unit,
-    save: (String, String) -> Unit,
-) {
-    var direct by remember { mutableStateOf(savedDirect) }
-    var proxy by remember { mutableStateOf(savedProxy) }
-    val directValid = validDomains(direct)
-    val proxyValid = validDomains(proxy)
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text("Настройки") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Маршрутизация", style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(
-                    direct, { direct = it }, Modifier.fillMaxWidth(), label = { Text("Домены напрямую") }, maxLines = 4, isError = !directValid,
-                )
-                OutlinedTextField(
-                    proxy, { proxy = it }, Modifier.fillMaxWidth(), label = { Text("Домены через VPN") }, maxLines = 4, isError = !proxyValid,
-                )
-                Text(
-                    if (directValid && proxyValid) "Указывай домены через запятую или с новой строки."
-                    else "Проверь домены. Например, example.org.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (directValid && proxyValid) LocalContentColor.current else MaterialTheme.colorScheme.error,
-                )
-                HorizontalDivider()
-                TextButton(onClick = notificationSettings, contentPadding = PaddingValues(0.dp)) {
-                    Text("Уведомления Android")
-                }
-                if (pushConfigured) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Пуши Wisp")
-                            Text("Новости и обновления", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Switch(
-                            checked = pushEnabled, onCheckedChange = togglePush, enabled = !pushBusy,
-                            modifier = Modifier.semantics { contentDescription = "Пуши Wisp" },
-                        )
-                    }
-                }
-                HorizontalDivider()
-                Text("Быстрый доступ", style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = { pinWidget(true) }, contentPadding = PaddingValues(0.dp)) {
-                    Text("Добавить компактный виджет")
-                }
-                TextButton(onClick = { pinWidget(false) }, contentPadding = PaddingValues(0.dp)) {
-                    Text("Добавить широкий виджет")
-                }
-                TextButton(onClick = addTile, contentPadding = PaddingValues(0.dp)) {
-                    Text("Добавить плитку в шторку")
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { save(direct, proxy) }, enabled = directValid && proxyValid) { Text("Готово") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } },
-    )
-}
-
-private val domainLabel = Regex("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
-
-private fun validDomains(value: String): Boolean {
-    val domains = domainList(value)
-    return domains.size <= 9_998 && domains.all { domain ->
-        val host = domain.trim('.')
-        host.length <= 253 && host.split('.').all(domainLabel::matches)
-    }
 }
 
 @Composable

@@ -2,6 +2,10 @@
 
 [Русский](../README.md) · [Documentation](README.md) · [Platform status](STATUS.md)
 
+## 1.1.0
+
+[Split tunneling, Android app exclusions and macOS tunnel cleanup](release-notes/RELEASE_NOTES_v1.1.0.md)
+
 ## 1.0.8
 
 [macOS DNS and YouTube fix, downloads and upgrade instructions](release-notes/RELEASE_NOTES_v1.0.8.md)

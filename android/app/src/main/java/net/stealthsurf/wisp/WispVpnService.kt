@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
+import androidx.core.content.edit
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -21,7 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 import uniffi.wisp_core.ConfigInfo
-import uniffi.wisp_core.singboxSmartConfig
+import uniffi.wisp_core.RoutingPolicy
+import uniffi.wisp_core.routedConfig
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -191,6 +193,11 @@ class WispVpnService : VpnService() {
             val connectedSince = it.connectedSince ?: SystemClock.elapsedRealtime().takeIf { status == VpnStatus.CONNECTED }
             it.copy(status = status, point = point, progress = message, connectedSince = connectedSince)
         }
+        if (status == VpnStatus.CONNECTED && point != null && (old.status != status || old.point?.id != point.id)) {
+            val prefs = uiPreferences()
+            val recent = prefs.getString("recent", "").orEmpty().split(',').filter { it.isNotBlank() && it != point.id }
+            prefs.edit { putString("recent", (listOf(point.id) + recent).take(10).joinToString(",")) }
+        }
         if (old.status != status || old.point?.id != point?.id) {
             notifications.notify(WispNotifications.VPN_ID, WispNotifications.ongoing(this, status, point?.name))
         }
@@ -206,7 +213,8 @@ class WispVpnService : VpnService() {
         val selected = nodes.firstOrNull { ranked && it.id == previousPoint }
             ?: nodes.firstOrNull { it.id == saved }
             ?: if (mode == "manual") throw TunnelSettingsException(SubscriptionUpdates.MISSING) else nodes.first()
-        val platform = AndroidTunnel(this)
+        val excluded = settings.getStringSet("excluded-packages", emptySet()).orEmpty().toSet() - packageName
+        val platform = AndroidTunnel(this, excluded)
         val secret = UUID.randomUUID().toString()
         val port = withContext(Dispatchers.IO) {
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
@@ -216,9 +224,12 @@ class WispVpnService : VpnService() {
         try {
             withContext(Dispatchers.IO) {
                 val direct = domainList(settings.getString("direct-domains", "").orEmpty())
-                val proxy = domainList(settings.getString("proxy-domains", "").orEmpty()) + ClashClient.probes.map { it.host }
+                val proxy = domainList(settings.getString("proxy-domains", "").orEmpty())
+                val routingMode = settings.getString("routing-mode", "custom") ?: "custom"
+                val region = if (routingMode == "russia") RussianLists.load(this@WispVpnService) else ""
+                val policy = RoutingPolicy(routingMode, settings.getBoolean("allow-lan", false), direct, proxy, region)
                 val generated = try {
-                    singboxSmartConfig(nodes.map { it.rawUri }, selected.rawUri, if (ranked) "ranked" else "manual", direct, proxy, "")
+                    routedConfig(nodes.map { it.rawUri }, selected.rawUri, if (ranked) "ranked" else "manual", policy, "")
                 } catch (_: Exception) {
                     throw TunnelSettingsException("Проверь адреса в правилах маршрутизации и формат точек")
                 }

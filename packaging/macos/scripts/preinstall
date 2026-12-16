@@ -3,10 +3,24 @@ set -euo pipefail
 
 ACTIVE_CONFIG="/Library/Application Support/Wisp/active-config.json"
 
-# The config exists only while sing-box owns the TUN routes. Never replace the
-# helper or bundle while a tunnel is active; tell the user to disconnect first.
+# Give a recent quit or crash time to release the tunnel. Never remove the
+# marker here: the running helper owns both DNS and route cleanup.
+for attempt in {1..8}; do
+  [[ -e "$ACTIVE_CONFIG" ]] || break
+  /bin/sleep 1
+done
 if [[ -e "$ACTIVE_CONFIG" ]]; then
-  echo "Wisp tunnel state is present. Disconnect Wisp and retry the installation." >&2
+  message="Отключи VPN в Wisp, заверши приложение через ⌘Q и повтори установку."
+  if [[ ! -x /Applications/Wisp.app/Contents/MacOS/Wisp ]]; then
+    message="Приложение удалено, но остались данные активного туннеля. Обратись в поддержку Wisp для безопасной остановки VPN."
+  fi
+  echo "Wisp: $message" >&2
+  # Installer otherwise only reports PackageKit error 112. Never run UI as root.
+  uid=$(/usr/bin/stat -f %u /dev/console 2>/dev/null || true)
+  if [[ "$uid" =~ ^[0-9]+$ ]] && (( uid >= 501 )); then
+    /bin/launchctl asuser "$uid" /usr/bin/sudo -n -H -u "#$uid" \
+      /usr/bin/osascript -e "display alert \"Wisp не может обновиться\" message \"$message\" as warning giving up after 30" || true
+  fi
   exit 1
 fi
 
@@ -16,11 +30,15 @@ fi
 for LABEL in \
   com.denisdudyrew.wisp.helper.v2 \
   com.denisdudyrew.wisp.helper.v4 \
-  com.denisdudyrew.wisp.helper.v5; do
+  com.denisdudyrew.wisp.helper.v5 \
+  com.denisdudyrew.wisp.helper.v6; do
   if /bin/launchctl print "system/$LABEL" >/dev/null 2>&1; then
     /bin/launchctl bootout "system/$LABEL"
   fi
 done
+
+# The v5 job points to the same executable but speaks the old XPC protocol.
+/bin/rm -f /Library/LaunchDaemons/com.denisdudyrew.wisp.helper.v5.plist
 
 # Older builds embedded their SMAppService plist in the same app bundle. Remove
 # only that known Wisp plist so it cannot be rediscovered after the upgrade.

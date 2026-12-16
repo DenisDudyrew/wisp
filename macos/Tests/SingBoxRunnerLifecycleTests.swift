@@ -22,15 +22,18 @@ enum SingBoxRunnerLifecycleTests {
             """.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
 
+        let owner = directory.appendingPathComponent("Wisp")
+        try FileManager.default.createDirectory(at: owner, withIntermediateDirectories: false)
+        var pid = getpid()
         weak var lease: NSObject?
-        let runner = SingBoxRunner(workDir: directory, executableOverride: executable) { _ in
+        let runner = SingBoxRunner(workDir: directory, executableOverride: executable, appURL: owner, ownerPID: { pid }) { _ in
             let session = NSObject()
             lease = session
             return session
         }
         defer { runner.stopTunnel { _ in } }
         let config = directory.appendingPathComponent("active-config.json")
-        let rejecting = SingBoxRunner(workDir: directory, executableOverride: executable) { _ in
+        let rejecting = SingBoxRunner(workDir: directory, executableOverride: executable, appURL: owner, ownerPID: { pid }) { _ in
             throw SingBoxRunner.HelperError.dnsUnavailable
         }
         do {
@@ -88,6 +91,30 @@ enum SingBoxRunnerLifecycleTests {
         try expect((status["lastError"] as? String)?.contains("42") == true, "Polling must preserve the exit code")
         try expect(!FileManager.default.fileExists(atPath: config.path), "A crash must remove the active config")
         try expect(lease == nil, "Child crash must release DNS")
+        func expectCleanup() throws {
+            let stopDeadline = ContinuousClock.now + .seconds(4)
+            repeat {
+                Thread.sleep(forTimeInterval: 0.05)
+                runner.status { status = $0 }
+            } while status["running"] as? Bool == true && ContinuousClock.now < stopDeadline
+            try expect(status["running"] as? Bool == false && lease == nil, "Owner loss must release tunnel and DNS")
+            try expect(!FileManager.default.fileExists(atPath: config.path), "Owner loss must unblock updates")
+        }
+        _ = try start(runner, host: "owner.example")
+        try FileManager.default.moveItem(at: owner, to: directory.appendingPathComponent("Trash"))
+        try expectCleanup()
+
+        try FileManager.default.createDirectory(at: owner, withIntermediateDirectories: false)
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        client.arguments = ["15"]
+        try client.run()
+        defer { if client.isRunning { client.terminate() } }
+        pid = client.processIdentifier
+        _ = try start(runner, host: "crash.example")
+        client.terminate()
+        client.waitUntilExit()
+        try expectCleanup()
         print("SingBoxRunner lifecycle checks passed")
     }
 
@@ -96,7 +123,8 @@ enum SingBoxRunnerLifecycleTests {
         let uris = mode == "manual" ? [uri] : [uri, "socks5://other.example:1080"]
         var token: String?
         var error: String?
-        runner.startTunnel(uris, selectedRawURI: uri, mode: mode, directDomains: [], proxyDomains: []) {
+        runner.startTunnel(uris, selectedRawURI: uri, mode: mode, directDomains: [], proxyDomains: [],
+                           routingMode: "all", allowLAN: false, region: "") {
             error = $0
             token = $2
         }

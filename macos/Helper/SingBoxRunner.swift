@@ -50,6 +50,10 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     private let workDir: URL
     private let executableOverride: URL?
     private let activateDNS: (Process) throws -> AnyObject
+    private let ownerPID: () -> pid_t?
+    private let appURL: URL
+    private var ownerExit: DispatchSourceProcess?
+    private var appRemoval: DispatchSourceFileSystemObject?
     private var dnsSession: AnyObject?
     private var process: Process?
     private var startedAt: Date?
@@ -59,7 +63,11 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
 
     init(workDir: URL = URL(fileURLWithPath: "/Library/Application Support/Wisp", isDirectory: true),
          executableOverride: URL? = nil,
+         appURL: URL = URL(fileURLWithPath: "/Applications/Wisp.app"),
+         ownerPID: @escaping () -> pid_t? = { NSXPCConnection.current()?.processIdentifier },
          activateDNS: @escaping (Process) throws -> AnyObject = TunnelDNS.activate) {
+        self.ownerPID = ownerPID
+        self.appURL = appURL
         self.activateDNS = activateDNS
         self.workDir = workDir
         self.executableOverride = executableOverride
@@ -84,13 +92,15 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
 
     func startTunnel(_ rawURIs: [String], selectedRawURI: String, mode: String,
                      directDomains: [String], proxyDomains: [String],
+                     routingMode: String, allowLAN: Bool, region: String,
                      withReply reply: @escaping (String?, Date?, String?) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         do {
             let (date, token) = try startLocked(rawURIs: rawURIs, selectedRawURI: selectedRawURI,
                                                 mode: mode, directDomains: directDomains,
-                                                proxyDomains: proxyDomains)
+                                                proxyDomains: proxyDomains, routingMode: routingMode,
+                                                allowLAN: allowLAN, region: region)
             reply(nil, date, token)
         } catch {
             lastError = error.localizedDescription
@@ -129,7 +139,13 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     // MARK: - internals
 
     private func startLocked(rawURIs: [String], selectedRawURI: String, mode: String,
-                             directDomains: [String], proxyDomains: [String]) throws -> (Date, String) {
+                             directDomains: [String], proxyDomains: [String],
+                             routingMode: String, allowLAN: Bool, region: String) throws -> (Date, String) {
+        guard routingMode.utf8.count <= 16, region.utf8.count <= 1_048_576 else {
+            throw HelperError.invalidConfig
+        }
+        // The helper validates the XPC caller. Each RPC uses a separate connection.
+        guard let pid = ownerPID(), pid > 0 else { throw HelperError.invalidConfig }
         if let process, process.isRunning, let startedAt {
             guard let apiToken else { throw HelperError.invalidConfig }
             return (startedAt, apiToken) // уже запущен — идемпотентно
@@ -140,9 +156,11 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let configJSON: String
         do {
-            configJSON = try singboxSmartConfig(rawUris: rawURIs, selectedRawUri: selectedRawURI,
-                                                mode: mode == "manual" ? mode : "ranked", directDomains: directDomains,
-                                                proxyDomains: proxyDomains, tunName: TunnelDNS.interface)
+            let policy = RoutingPolicy(mode: routingMode, allowLan: allowLAN, directDomains: directDomains,
+                                       proxyDomains: proxyDomains, region: region)
+            configJSON = try routedConfig(rawUris: rawURIs, selectedRawUri: selectedRawURI,
+                                          mode: mode == "manual" ? mode : "ranked",
+                                          policy: policy, tunName: TunnelDNS.interface)
         } catch WispError.UnsupportedTransport {
             throw HelperError.unsupportedTransport
         }
@@ -188,6 +206,7 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
 
             self.process = process
             do {
+                try monitorOwner(pid, of: process)
                 dnsSession = try activateDNS(process)
             } catch {
                 try stopLocked()
@@ -295,6 +314,42 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
         }
     }
 
+    private func monitorOwner(_ pid: pid_t, of child: Process) throws {
+        let fd = open(appURL.path, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard fd >= 0 else { throw HelperError.invalidConfig }
+        let queue = DispatchQueue.global(qos: .utility)
+        let exit = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+        let removal = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.rename, .delete, .revoke], queue: queue)
+        let stop = { [weak self, weak child] in
+            guard let self, let child else { return }
+            self.lock.withLock {
+                // A delayed event from a previous connection must not stop a new one.
+                guard self.process === child else { return }
+                do {
+                    try self.stopLocked()
+                } catch {
+                    HelperLog.write("Не удалось остановить туннель после выхода Wisp")
+                }
+            }
+        }
+        exit.setEventHandler(handler: stop)
+        removal.setEventHandler(handler: stop)
+        removal.setCancelHandler { close(fd) }
+        // Cover exit or removal during startup, before the kernel registered the events.
+        exit.setRegistrationHandler { if kill(pid, 0) != 0 && errno == ESRCH { stop() } }
+        let path = appURL.path
+        removal.setRegistrationHandler {
+            var original = stat(), installed = stat()
+            if fstat(fd, &original) != 0 || lstat(path, &installed) != 0 ||
+                original.st_dev != installed.st_dev || original.st_ino != installed.st_ino { stop() }
+        }
+        ownerExit = exit
+        appRemoval = removal
+        exit.resume()
+        removal.resume()
+    }
+
     private func finishLocked(_ exited: Process) {
         guard process === exited else { return }
         if exited.terminationReason != .exit || exited.terminationStatus != 0 {
@@ -328,6 +383,10 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
     }
 
     private func clearTunnelLocked() {
+        ownerExit?.cancel()
+        ownerExit = nil
+        appRemoval?.cancel()
+        appRemoval = nil
         dnsSession = nil
         process = nil
         startedAt = nil
