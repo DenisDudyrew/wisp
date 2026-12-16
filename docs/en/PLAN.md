@@ -90,6 +90,7 @@ Today the automatic modes share a ranking. [Current check intervals](ARCHITECTUR
 - [ ] Preview sanitized diagnostics before copying. Include OS and Wisp versions, helper and tunnel state, probes, failures and switching reasons. Exclude server addresses, UUIDs, keys, tokens and subscription URLs.
 - [ ] Add an Android mode sheet and Mac tooltips, a preferred Auto server separate from favorites, and stability details only when enough history exists.
 - [ ] On macOS and Android, move subscription import and update errors and warnings from subscription cards into pop-up notifications styled like “Subscription updated”. For skipped servers, keep the reason, count and line numbers.
+- [ ] On macOS and Android, keep the last measured latency visible next to each server until the next manual or automatic check returns a result. The value should stay visible after five seconds and while a new check is running.
 
 A single site's failure must be distinguishable from a tunnel failure. Additional service probes default to off.
 
