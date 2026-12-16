@@ -24,12 +24,41 @@ private enum PointSortOrder: String, CaseIterable {
     }
 }
 
+private enum PointCountry {
+    static let codes: [String: String] = {
+        var result: [String: String] = [:]
+        for code in Locale.Region.isoRegions.map(\.identifier) where code.count == 2 {
+            for language in ["en", "ru"] {
+                if let name = Locale(identifier: language).localizedString(forRegionCode: code) {
+                    result[name.lowercased()] = code
+                }
+            }
+            result[code.lowercased()] = code
+        }
+        return result
+    }()
+
+    static func label(_ name: String) -> String {
+        let flags = name.unicodeScalars.filter { (0x1F1E6...0x1F1FF).contains($0.value) }.prefix(2)
+        let prefix = name.components(separatedBy: CharacterSet(charactersIn: "|·,/–—"))
+            .first?.components(separatedBy: " - ").first?.trimmingCharacters(in: CharacterSet(charactersIn: " []")).lowercased() ?? ""
+        let code = flags.count == 2 ? flags.map { String(UnicodeScalar($0.value - 0x1F1E6 + 65)!) }.joined() : codes[prefix]
+        guard let code else { return "Не указана" }
+        return Locale(identifier: "ru").localizedString(forRegionCode: code) ?? code
+    }
+}
+
 struct PointsView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SharedConfig.DefaultsKey.pointSortOrder) private var sortOrder = PointSortOrder.name
+    @State private var collection = ""
+    @State private var country = ""
+    @State private var transport = ""
+    @State private var availability = ""
+    private var filtering: Bool { !collection.isEmpty || !country.isEmpty || !transport.isEmpty || !availability.isEmpty }
+    @State private var showSettings = false
     @State private var showImport = false
-    @State private var showRoutes = false
     @State private var importText = ""
     @State private var collapsedGroups: Set<String> = []
     @State private var deletion: Deletion?
@@ -61,7 +90,21 @@ struct PointsView: View {
     }
 
     private var pointGroups: [PointGroup] {
-        let sorted = sortOrder.sorted(state.configs, pings: state.pings)
+        let pings = state.pings
+        let filtered = state.configs.filter { point in
+            let tag = point.outboundTag
+            let status = pings[tag] != nil ? "Доступны" : state.checkedAt(tag) == nil ? "Без замера" : "Недоступны"
+            return (collection.isEmpty || (collection == "Избранное" ? state.favorites.contains(tag) : state.recent.contains(tag)))
+                && (country.isEmpty || PointCountry.label(point.name) == country)
+                && (transport.isEmpty || point.protocolLabel == transport)
+                && (availability.isEmpty || availability == status)
+        }
+        let sorted = sortOrder.sorted(filtered, pings: pings).sorted { a, b in
+            if collection == "Недавние" {
+                return (state.recent.firstIndex(of: a.outboundTag) ?? 10) < (state.recent.firstIndex(of: b.outboundTag) ?? 10)
+            }
+            return state.pinned.contains(a.outboundTag) && !state.pinned.contains(b.outboundTag)
+        }
         let bySubscription = Dictionary(grouping: sorted, by: \.subscriptionId)
         var groups = state.subscriptions.map { subscription in
             PointGroup(
@@ -78,10 +121,10 @@ struct PointsView: View {
         if !manual.isEmpty || groups.isEmpty {
             groups.append(PointGroup(id: "manual", subscription: nil, configs: manual))
         }
-        guard !query.isEmpty else { return groups }
+        guard !query.isEmpty || filtering else { return groups }
         return groups.compactMap { group in
             let matches = group.configs.filter { point in
-                [point.name, point.server, point.protocolLabel, group.subscription?.name ?? ""]
+                query.isEmpty || [point.name, point.server, point.protocolLabel, state.aliases[group.id] ?? group.subscription?.name ?? ""]
                     .contains { $0.localizedStandardContains(query) }
             }
             return matches.isEmpty ? nil : PointGroup(id: group.id, subscription: group.subscription, configs: matches)
@@ -89,7 +132,7 @@ struct PointsView: View {
     }
 
     private func toggleGroup(_ id: String) {
-        guard query.isEmpty else { return }
+        guard query.isEmpty && !filtering else { return }
         if collapsedGroups.contains(id) {
             collapsedGroups.remove(id)
         } else {
@@ -99,7 +142,7 @@ struct PointsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ConnectView(layout: .compact, showsAction: showCompactConnection, narrow: narrow)
+            ConnectView(layout: .compact, showsAction: showCompactConnection, narrow: narrow, openSettings: openSettings)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showCompactConnection)
                 .background(Lime.ink)
             Divider().overlay(Lime.line)
@@ -127,8 +170,15 @@ struct PointsView: View {
                         emptyState
                     } else {
                         modePicker
+                        if filtering {
+                            Button { resetFilters() } label: {
+                                Label([collection, country, transport, availability].filter { !$0.isEmpty }.joined(separator: " · "),
+                                      systemImage: "xmark.circle.fill")
+                            }.buttonStyle(.plain).font(.caption).foregroundStyle(Lime.acid).padding(.top, 6)
+                        }
                         list
                     }
+                    if narrow { WispSignature() }
                 }
             }
             .coordinateSpace(name: ScrollSpace.points)
@@ -144,13 +194,17 @@ struct PointsView: View {
                     .background(Lime.panel)
             }
             addButton
+            if !narrow { WispSignature() }
         }
         .background(Lime.panel)
+        .disabled(showSettings)
+        .accessibilityHidden(showSettings)
+        .overlay {
+            if showSettings { SettingsView { showSettings = false } }
+        }
+        .focusedSceneValue(\.wispSettings, openSettings)
         .sheet(isPresented: $showImport) {
             importSheet
-        }
-        .sheet(isPresented: $showRoutes) {
-            routesSheet
         }
         .alert(item: $deletion) { item in
             Alert(
@@ -165,9 +219,45 @@ struct PointsView: View {
         }
     }
 
+    private func openSettings() {
+        guard !showImport, deletion == nil else { return }
+        searching = false
+        showSettings = true
+    }
+
     private func closeSearch() {
         search = ""
         showSearch = false
+    }
+
+    private func resetFilters() {
+        collection = ""; country = ""; transport = ""; availability = ""
+    }
+
+    // AppKit tracks one immutable menu per click. Traffic samples can refresh
+    // SwiftUI while a submenu is open without rebuilding its highlighted rows.
+    private func showFilters() {
+        let menu = NSMenu()
+        func addFilter(_ title: String, _ selection: Binding<String>, _ values: [String]) {
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: title)
+            for value in [""] + values {
+                submenu.addItem(FilterAction(value.isEmpty ? "Все" : value, checked: selection.wrappedValue == value) {
+                    selection.wrappedValue = value
+                })
+            }
+            item.submenu = submenu
+        }
+        addFilter("Подборка", $collection, ["Избранное", "Недавние"])
+        addFilter("Страна", $country, Set(state.configs.map { PointCountry.label($0.name) }).sorted())
+        addFilter("Протокол", $transport, Set(state.configs.map(\.protocolLabel)).sorted())
+        addFilter("Доступность", $availability, ["Доступны", "Недоступны", "Без замера"])
+        if filtering { menu.addItem(FilterAction("Сбросить фильтры", action: resetFilters)) }
+        menu.addItem(.separator())
+        for order in PointSortOrder.allCases {
+            menu.addItem(FilterAction(order.title, checked: sortOrder == order) { sortOrder = order })
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     private var header: some View {
@@ -182,26 +272,21 @@ struct PointsView: View {
             .keyboardShortcut("f", modifiers: .command)
             .buttonStyle(.plain)
             .help("Поиск по точкам (⌘F)")
-            Menu {
-                Picker("Сортировка точек", selection: $sortOrder) {
-                    ForEach(PointSortOrder.allCases, id: \.self) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
-                .pickerStyle(.inline)
-            } label: {
+            Button(action: showFilters) {
                 HStack(spacing: 4) {
-                    Image(systemName: "arrow.up.arrow.down")
-                    if !narrow { Text(sortOrder.title) }
+                    Image(systemName: "line.3.horizontal.decrease")
+                    if !narrow { Text("Фильтры") }
+                    Image(systemName: "chevron.down").font(.caption2)
                 }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Lime.textMuted)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(filtering ? Lime.acid : Lime.chipText)
+                .frame(minHeight: 28).contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
+            .buttonStyle(.plain)
             .fixedSize()
             .disabled(state.configs.isEmpty)
-            .accessibilityLabel("Сортировка точек")
-            .help(sortOrder.title)
+            .accessibilityLabel("Фильтры и сортировка")
+            .help("Фильтры и сортировка")
             Button {
                 state.togglePingMeasurement()
             } label: {
@@ -227,10 +312,6 @@ struct PointsView: View {
                 Button("Из буфера обмена") { state.importFromClipboard() }
                     .disabled(state.isRefreshingSubscriptions)
                 Button("Вставить вручную…") { showImport = true }
-                Button("Маршруты доменов…") { showRoutes = true }
-                if narrow, !state.configs.isEmpty, state.smartMode != .manual {
-                    Toggle("Уведомлять о смене активной точки", isOn: $state.failoverNotifications)
-                }
                 if !state.subscriptions.isEmpty {
                     Button("Обновить подписки") {
                         Task { await state.refreshSubscriptions() }
@@ -275,16 +356,6 @@ struct PointsView: View {
                     .foregroundStyle(Lime.textFaint)
                     .padding(.horizontal, 4)
             }
-            if !narrow, state.smartMode != .manual {
-                Toggle("Уведомлять о смене активной точки", isOn: Binding(
-                    get: { state.failoverNotifications },
-                    set: { state.failoverNotifications = $0 }
-                ))
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11.5))
-                .foregroundStyle(Lime.textMuted)
-                .padding(.horizontal, 4)
-            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -315,25 +386,32 @@ struct PointsView: View {
         .padding(.vertical, 28)
     }
 
+    private func availabilityText(_ subscription: ConfigStore.StoredSubscription, pings: [String: Int]) -> String? {
+        let measured = state.configs.filter { $0.subscriptionId == subscription.id && state.checkedAt($0.outboundTag) != nil }
+        guard !measured.isEmpty else { return nil }
+        return "Доступно \(measured.filter { pings[$0.outboundTag] != nil }.count) из \(measured.count) проверенных"
+    }
+
     private var list: some View {
         let pings = state.pings
         let groups = pointGroups
         let activeId = state.activeConfig?.id
         return LazyVStack(spacing: 14) {
-            if !query.isEmpty && groups.isEmpty { Text("Точки не найдены").font(.caption) }
+            if groups.isEmpty { Text("Точки не найдены").font(.caption) }
             ForEach(groups) { group in
                 VStack(spacing: 8) {
                     if let subscription = group.subscription {
                         SubscriptionProviderCard(
                             subscription: subscription,
                             pointsCount: group.configs.count,
-                            collapsed: query.isEmpty && collapsedGroups.contains(group.id),
+                            available: availabilityText(subscription, pings: pings),
+                            collapsed: query.isEmpty && !filtering && collapsedGroups.contains(group.id),
                             refreshing: state.isRefreshingSubscriptions,
                             narrow: narrow,
                             onToggle: { toggleGroup(group.id) },
                             onRefresh: { Task { await state.refreshSubscription(subscription) } },
                             onDelete: {
-                                deletion = Deletion(id: subscription.id, title: "Удалить подписку «\(subscription.name)»?",
+                                deletion = Deletion(id: subscription.id, title: "Удалить подписку «\(state.aliases[subscription.id] ?? subscription.name)»?",
                                     last: state.configs.allSatisfy { $0.subscriptionId == subscription.id }) {
                                     state.deleteSubscription(subscription)
                                 }
@@ -342,13 +420,13 @@ struct PointsView: View {
                     } else {
                         manualGroupHeader(count: group.configs.count, id: group.id)
                     }
-                    if !query.isEmpty || !collapsedGroups.contains(group.id) {
+                    if filtering || !query.isEmpty || !collapsedGroups.contains(group.id) {
                         ForEach(group.configs) { cfg in
                             PointRow(
                                 config: cfg,
                                 ping: pings[cfg.outboundTag],
                                 checkedAt: state.checkedAt(cfg.outboundTag),
-                                isSelected: cfg.id == state.selectedId,
+                                isSelected: state.smartMode == .manual && cfg.id == state.selectedId,
                                 isActive: state.vpn.state == .on && cfg.id == activeId,
                                 isChecking: cfg.outboundTag == state.engine.phase?.tag,
                                 narrow: narrow,
@@ -372,7 +450,7 @@ struct PointsView: View {
     private func manualGroupHeader(count: Int, id: String) -> some View {
         Button { toggleGroup(id) } label: {
             HStack(spacing: 8) {
-                Image(systemName: query.isEmpty && collapsedGroups.contains(id) ? "chevron.right" : "chevron.down")
+                Image(systemName: query.isEmpty && !filtering && collapsedGroups.contains(id) ? "chevron.right" : "chevron.down")
                     .font(.system(size: 10, weight: .bold))
                 Text("Добавленные вручную")
                     .font(.system(size: 12, weight: .semibold))
@@ -462,37 +540,7 @@ struct PointsView: View {
         .background(Lime.panel)
     }
 
-    private var routesSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Маршруты доменов").font(.headline)
-            Text("Один домен в строке. При пересечении правил приоритет у «Всегда через VPN». Изменения применятся при следующем подключении.")
-                .font(.caption).foregroundStyle(Lime.textMuted)
-            Text("Напрямую, мимо VPN").font(.subheadline.weight(.semibold))
-            TextEditor(text: $state.directDomainsText)
-                .font(.system(.body, design: .monospaced))
-                .frame(minHeight: 90)
-                .scrollContentBackground(.hidden)
-                .background(Lime.ink)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            Text("Всегда через VPN").font(.subheadline.weight(.semibold))
-            TextEditor(text: $state.proxyDomainsText)
-                .font(.system(.body, design: .monospaced))
-                .frame(minHeight: 90)
-                .scrollContentBackground(.hidden)
-                .background(Lime.ink)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            HStack {
-                Spacer()
-                Button("Готово") { showRoutes = false }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Lime.acid)
-            }
-        }
-        .padding(narrow ? 14 : 20)
-        .frame(width: narrow ? 228 : 420)
-        .background(Lime.panel)
-    }
+
 }
 
 /// Сегмент режимов в стиле прототипа: кислотная заливка активного.
@@ -527,6 +575,20 @@ private struct ModeSegmented: View {
 }
 
 private struct PointRow: View {
+    @EnvironmentObject private var state: AppState
+    @State private var showActions = false
+    private var tag: String { config.outboundTag }
+    @ViewBuilder private var actions: some View {
+        Button("Подключиться вручную") { Task { await state.connectManually(config.id) } }
+        Button(state.favorites.contains(tag) ? "Убрать из избранного" : "В избранное") {
+            if !state.favorites.insert(tag).inserted { state.favorites.remove(tag) }
+        }
+        Button(state.pinned.contains(tag) ? "Открепить" : "Закрепить") {
+            if !state.pinned.insert(tag).inserted { state.pinned.remove(tag) }
+        }
+        Button(expanded ? "Скрыть подробности" : "Подробнее") { expanded.toggle() }
+    }
+
     let config: ConfigStore.StoredConfig
     let ping: Int?
     let checkedAt: Date?
@@ -557,11 +619,15 @@ private struct PointRow: View {
     }
 
     var body: some View {
-        Button(action: onSelect) {
+        Button {
+            if state.smartMode == .manual { onSelect() } else { showActions = true }
+        } label: {
             HStack(spacing: 10) {
                 ProtocolTile(label: config.protocolLabel, active: isActive)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
+                        if state.pinned.contains(tag) { Image(systemName: "pin.fill").foregroundStyle(Lime.acid) }
+                        if state.favorites.contains(tag) { Image(systemName: "star.fill").foregroundStyle(Lime.amb) }
                         Text(config.name)
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(Lime.text)
@@ -622,6 +688,8 @@ private struct PointRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu { actions }
+        .confirmationDialog(config.name, isPresented: $showActions, titleVisibility: .visible) { actions }
         .onHover { hover = $0 }
     }
 }
@@ -693,7 +761,11 @@ private struct PingBars: View {
 /// данные из заголовков подписки (profile-title, subscription-userinfo, …).
 private struct SubscriptionProviderCard: View {
     let subscription: ConfigStore.StoredSubscription
+    @EnvironmentObject private var state: AppState
+    @State private var details = false
+    private var name: String { state.aliases[subscription.id] ?? subscription.name }
     let pointsCount: Int
+    let available: String?
     let collapsed: Bool
     let refreshing: Bool
     let narrow: Bool
@@ -721,34 +793,39 @@ private struct SubscriptionProviderCard: View {
         narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
     }
 
+    private var visible: Bool { details && !collapsed }
+
+    private var disclosure: some View {
+        let title = visible ? "Свернуть сведения о подписке" : "Развернуть сведения о подписке"
+        return Button { details.toggle() } label: {
+            Image(systemName: visible ? "chevron.up" : "ellipsis")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Lime.acid)
+                .frame(width: 38, height: 20)
+                .background(Lime.ink.opacity(0.5), in: Capsule())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(title).accessibilityLabel(title)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let warning = [subscription.lastFailure, subscription.importWarning].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+        let announcement = subscription.announce?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let notice: String? = !warning.isEmpty ? warning : (collapsed || announcement.isEmpty ? nil : announcement)
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Button(action: onToggle) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                             .font(.system(size: 10, weight: .bold))
-                        Text(subscription.name)
-                            .font(.system(size: 13, weight: .bold))
-                            .lineLimit(1)
-                            .help(subscription.name)
-                        Text("\(pointsCount)")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(Lime.textFaint)
+                        Text(name).font(.system(size: 13, weight: .bold)).lineLimit(1).help(name)
+                        Text("\(pointsCount)").font(.caption.monospacedDigit()).foregroundStyle(Lime.chipText)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                if let supportURL = subscription.supportURL, let url = URL(string: supportURL) {
-                    Button { NSWorkspace.shared.open(url) } label: {
-                        Image(systemName: "paperplane")
-                            .font(.system(size: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Lime.chipText)
-                    .help("Поддержка провайдера")
-                }
+                }.buttonStyle(.plain)
+                if !collapsed && notice == nil && !visible { disclosure }
                 Button(action: onRefresh) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 12, weight: .semibold))
@@ -757,75 +834,87 @@ private struct SubscriptionProviderCard: View {
                 .foregroundStyle(Lime.chipText)
                 .disabled(refreshing)
                 .help("Обновить подписку")
-                Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 12))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Lime.amb)
-                .help("Удалить подписку и все её точки")
             }
 
-            metadataLayout {
-                if let updatedAt = subscription.updatedAt {
-                    Text("Обновлено: \(Self.updatedFormatter.string(from: updatedAt))")
-                }
-                if let hours = subscription.updateIntervalHours {
-                    Text(narrow ? "Автообновление: \(hours) ч" : "· Автообновление: \(hours) ч")
+            if let available { Text(available).font(.caption).foregroundStyle(Lime.chipText) }
+            if let expiry = subscription.expiresAt {
+                let days = Int(ceil(expiry.timeIntervalSinceNow / 86400))
+                if visible || days <= 3 {
+                    Label(days <= 0 ? "Подписка истекла" : "Осталось дней: \(days) · до \(Self.expiryFormatter.string(from: expiry))",
+                          systemImage: days <= 3 ? "exclamationmark.triangle" : "calendar")
+                        .font(.caption).foregroundStyle(days <= 3 ? Lime.amb : Lime.textMuted)
                 }
             }
-            .font(.system(size: 11))
-            .foregroundStyle(Lime.textFaint)
-
-            Text("Следующее обновление: \(Self.updatedFormatter.string(from: subscription.nextRefresh))")
-                .font(.caption).foregroundStyle(Lime.textMuted)
-            if let failure = subscription.lastFailure {
-                Text(failure).font(.caption).foregroundStyle(Lime.amb)
+            if let notice {
+                Text(notice)
+                    .font(.caption).foregroundStyle(warning.isEmpty ? Lime.chipText : Lime.amb)
+                    .lineLimit(visible ? nil : 2).fixedSize(horizontal: false, vertical: true)
             }
-
-            if let used = subscription.usedBytes {
-                metadataLayout {
-                    if !narrow {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 11))
-                    }
-                    if let total = subscription.totalBytes, total > 0 {
-                        ProgressView(value: Double(used), total: Double(total))
-                            .tint(Lime.acid)
-                        Text("\(Self.formatBytes(used)) / \(Self.formatBytes(total))")
-                    } else {
-                        // total = 0 у панелей означает «безлимит».
-                        Text("\(Self.formatBytes(used)) / ∞")
-                    }
-                    if !narrow { Spacer() }
-                    if let expiresAt = subscription.expiresAt {
-                        Text("Истекает: \(Self.expiryFormatter.string(from: expiresAt))")
-                            .foregroundStyle(expiresAt < Date() ? Color(hex: 0xF0B2A9) : Lime.textMuted)
-                    }
-                }
-                .font(.system(size: 11))
-                .foregroundStyle(Lime.textMuted)
-            } else if let expiresAt = subscription.expiresAt {
-                Text("Истекает: \(Self.expiryFormatter.string(from: expiresAt))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(expiresAt < Date() ? Color(hex: 0xF0B2A9) : Lime.textMuted)
-            }
-
-            if let announce = subscription.announce {
-                Text(announce)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Lime.textMuted)
+            if visible && !warning.isEmpty && !announcement.isEmpty {
+                Text(announcement).font(.caption).foregroundStyle(Lime.chipText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let warning = subscription.importWarning {
-                Text(warning)
-                    .font(.system(size: 11))
+            if visible {
+                HStack(spacing: 12) {
+                    Text("Подписка").font(.caption.weight(.semibold))
+                    Spacer()
+                    if let supportURL = subscription.supportURL, let url = URL(string: supportURL) {
+                        Button { NSWorkspace.shared.open(url) } label: {
+                            Image(systemName: "paperplane")
+                                .font(.system(size: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Lime.chipText)
+                        .help("Поддержка провайдера")
+                    }
+                    Button(action: onDelete) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.plain)
                     .foregroundStyle(Lime.amb)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .help("Удалить подписку и все её точки")
+                }.padding(.vertical, 4)
+                if let used = subscription.usedBytes {
+                    if let total = subscription.totalBytes, total > 0 {
+                        Text("\(Self.formatBytes(used)) / \(Self.formatBytes(total))").font(.caption.monospacedDigit())
+                        ProgressView(value: Double(min(used, total)), total: Double(total)).tint(Lime.acid)
+                    } else {
+                        Text(Self.formatBytes(used) + (subscription.totalBytes == 0 ? " / ∞" : "")).font(.caption)
+                    }
+                } else if let total = subscription.totalBytes, total > 0 {
+                    Text("Лимит: \(Self.formatBytes(total))").font(.caption)
+                }
+                if let date = subscription.updatedAt {
+                    metadataLayout {
+                        Text("Обновлено: \(Self.updatedFormatter.string(from: date))")
+                        if let hours = subscription.updateIntervalHours { Text("Интервал: \(hours) ч") }
+                    }.font(.caption).foregroundStyle(Lime.textMuted)
+                    Text("Следующее обновление: \(Self.updatedFormatter.string(from: subscription.nextRefresh))")
+                        .font(.caption).foregroundStyle(Lime.textMuted)
+                }
+            }
+            if !collapsed && (notice != nil || visible) {
+                disclosure.frame(maxWidth: .infinity)
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10).padding(.vertical, 7)
         .background(Lime.chipBg, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Lime.chipBorder))
     }
+}
+
+private final class FilterAction: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, checked: Bool = false, action: @escaping () -> Void) {
+        handler = action
+        super.init(title: title, action: #selector(selectItem), keyEquivalent: "")
+        target = self
+        state = checked ? .on : .off
+    }
+
+    required init(coder: NSCoder) { fatalError("Programmatic menu item") }
+
+    @objc private func selectItem() { handler() }
 }

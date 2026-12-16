@@ -3,6 +3,7 @@ package net.stealthsurf.wisp
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -51,14 +53,21 @@ internal fun PointRow(
     enabled: Boolean,
     ping: Int?,
     measuredAt: Long?,
+    automatic: Boolean,
+    favorite: Boolean,
+    pinned: Boolean,
+    toggleFavorite: () -> Unit,
+    togglePin: () -> Unit,
+    manual: () -> Unit,
     choose: () -> Unit,
     delete: (() -> Unit)?,
 ) {
     var detailed by rememberSaveable(point.id) { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     OutlinedCard(
-        onClick = choose,
-        modifier = Modifier.fillMaxWidth().semantics { this.selected = selected },
-        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().semantics { this.selected = selected }
+            .combinedClickable(enabled = enabled, onLongClick = { menu = true },
+                onClick = { if (automatic) menu = true else choose() }),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.outlinedCardColors(
             containerColor = if (active) Lime.acid.copy(alpha = .08f) else Color.Transparent,
@@ -72,7 +81,18 @@ internal fun PointRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            ProtocolTile(point.protocol, active)
+            Box {
+                ProtocolTile(point.protocol, active)
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("Подключиться вручную") }, onClick = { menu = false; manual() })
+                    DropdownMenuItem(text = { Text(if (favorite) "Убрать из избранного" else "В избранное") },
+                        onClick = { menu = false; toggleFavorite() })
+                    DropdownMenuItem(text = { Text(if (pinned) "Открепить" else "Закрепить") },
+                        onClick = { menu = false; togglePin() })
+                    DropdownMenuItem(text = { Text(if (detailed) "Скрыть подробности" else "Подробнее") },
+                        onClick = { menu = false; detailed = !detailed })
+                }
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -80,12 +100,14 @@ internal fun PointRow(
                         style = MaterialTheme.typography.titleSmall, color = Lime.text, maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (favorite) Text("★", color = Lime.amber)
                     Latency(ping, measuredAt != null)
-                    if (selected) Text("✓", color = Lime.textMuted, modifier = Modifier.semantics { contentDescription = "Ручной выбор" })
+                    if (selected && !automatic) Text("✓", color = Lime.textMuted, modifier = Modifier.semantics { contentDescription = "Ручной выбор" })
                 }
                 Text(
-                    point.protocol + if (detailed) "  ▴" else "  ▾", color = Lime.textMuted,
-                    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Подробности точки") { detailed = !detailed }.padding(vertical = 5.dp),
+                    (if (pinned) "Закреплено · " else "") + point.protocol + if (detailed) "  ▴" else "  ▾", color = Lime.textMuted,
+                    modifier = Modifier.fillMaxWidth().combinedClickable(enabled = enabled, onClickLabel = "Подробности точки",
+                        onLongClick = { menu = true }, onClick = { detailed = !detailed }).padding(vertical = 5.dp),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (detailed) {
@@ -165,6 +187,8 @@ private fun Latency(ping: Int?, measured: Boolean) {
 internal fun PointGroupHeader(
     source: Subscription?,
     count: Int,
+    alias: String?,
+    availability: String?,
     expanded: Boolean,
     searching: Boolean,
     enabled: Boolean,
@@ -174,15 +198,22 @@ internal fun PointGroupHeader(
     refresh: () -> Unit,
     delete: () -> Unit,
 ) {
-    val name = source?.name ?: "Ручные точки"
+    val name = alias ?: source?.name ?: "Ручные точки"
     val metadata = source?.metadata
+    var details by rememberSaveable(source?.id) { mutableStateOf(false) }
+    val days = metadata?.expiresAt?.let { kotlin.math.ceil((it - System.currentTimeMillis()) / 86_400_000.0).toInt() }
+    val visible = expanded && details
+    val warning = listOfNotNull(source?.lastFailure, source?.importWarning).filter { it.isNotBlank() }
+        .joinToString("\n").takeIf { it.isNotEmpty() }
+    val announcement = metadata?.announcement?.trim()?.takeIf { expanded && it.isNotEmpty() }
+    val notice = warning ?: announcement
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = if (source != null) Lime.chip else Lime.segment,
         border = BorderStroke(1.dp, if (source != null) Lime.chipBorder else Lime.line),
     ) {
-        Column(Modifier.padding(start = 11.dp, end = 7.dp, bottom = if (source == null) 0.dp else 11.dp)) {
+        Column(Modifier.padding(start = 11.dp, end = 7.dp, bottom = if (visible || notice != null || (days ?: 4) <= 3) 7.dp else 0.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1f).heightIn(min = 48.dp)
@@ -191,14 +222,17 @@ internal fun PointGroupHeader(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (!searching) WispIcon(if (expanded) Glyph.DOWN else Glyph.RIGHT, Lime.text, Modifier.size(13.dp))
-                    Text(name, Modifier.weight(1f, fill = false), color = Lime.text, style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f, fill = false)) {
+                        Text(name, color = Lime.text, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (availability != null) Text(availability, color = Lime.chipText, style = MaterialTheme.typography.labelSmall)
+                    }
                     Text(count.toString(), color = Lime.chipText, fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.labelSmall)
                 }
                 if (source != null) {
-                    metadata?.supportUrl?.let { url ->
-                        CardAction(Glyph.SUPPORT, "Поддержка провайдера", Lime.chipText, true) { openSupport(url) }
+                    if (expanded && notice == null && !visible) {
+                        SubscriptionDisclosure(false) { details = true }
                     }
                     if (refreshing) {
                         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
@@ -207,30 +241,25 @@ internal fun PointGroupHeader(
                     } else {
                         CardAction(Glyph.REFRESH, "Обновить подписку", Lime.acid, enabled, refresh)
                     }
-                    CardAction(Glyph.DELETE, "Удалить подписку", Lime.amber, enabled, delete)
                 }
             }
             if (source != null) {
-                Column(Modifier.padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    var details by rememberSaveable(source.id) { mutableStateOf(false) }
-                    Text(
-                        "Следующее обновление: " + formatDate(source.nextRefreshAt, updatedFormatter) + if (details) "  ▴" else "  ▾",
-                        Modifier.fillMaxWidth().clickable { details = !details }.padding(vertical = 5.dp),
-                        style = MaterialTheme.typography.bodySmall, color = Lime.chipText,
-                    )
-                    metadata?.expiresAt?.takeIf { it < System.currentTimeMillis() }?.let {
-                        MetadataText("Подписка истекла ${formatDate(it, expiresFormatter)}", Lime.error)
+                Column(Modifier.padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (days != null && (visible || days <= 3)) {
+                        MetadataText(if (days <= 0) "Подписка истекла" else "Осталось дней: $days · до ${formatDate(metadata.expiresAt!!, expiresFormatter)}",
+                            if (days <= 3) Lime.amber else Lime.chipText)
                     }
-                    source.lastFailure?.let { MetadataText(it, Lime.amber) }
-                    source.importWarning?.let { ExpandableNotice(it, Lime.amber) }
-                    metadata?.announcement?.let { ExpandableNotice(it, Lime.textMuted) }
-                    if (details) {
+                    if (notice != null) {
+                        Text(notice, style = MaterialTheme.typography.bodySmall,
+                            color = if (warning == null) Lime.chipText else Lime.amber,
+                            maxLines = if (visible) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (visible) {
+                        if (warning != null && announcement != null) MetadataText(announcement, Lime.chipText)
+                        MetadataText("Следующее обновление: " + formatDate(source.nextRefreshAt, updatedFormatter), Lime.chipText)
                         val updated = "Обновлено: ${formatDate(source.refreshedAt, updatedFormatter)}"
                         val period = metadata?.updateIntervalHours?.let { "Автообновление: $it ч" }
                         MetadataText(listOfNotNull(updated, period).joinToString("  ·  "), Lime.chipText)
-                        metadata?.expiresAt?.takeIf { it >= System.currentTimeMillis() }?.let { expiration ->
-                            MetadataText("Истекает: ${formatDate(expiration, expiresFormatter)}", Lime.textMuted)
-                        }
                         val used = metadata?.usedBytes
                         val total = metadata?.totalBytes
                         if (used != null || total != null) {
@@ -253,6 +282,16 @@ internal fun PointGroupHeader(
                                 )
                             }
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.weight(1f))
+                            metadata?.supportUrl?.let { url ->
+                                CardAction(Glyph.SUPPORT, "Поддержка провайдера", Lime.chipText, true) { openSupport(url) }
+                            }
+                            CardAction(Glyph.DELETE, "Удалить подписку", Lime.amber, enabled, delete)
+                        }
+                    }
+                    if (expanded && (notice != null || visible)) {
+                        SubscriptionDisclosure(visible, Modifier.align(Alignment.CenterHorizontally)) { details = !details }
                     }
                 }
             }
@@ -261,14 +300,15 @@ internal fun PointGroupHeader(
 }
 
 @Composable
-private fun ExpandableNotice(text: String, color: Color) {
-    var open by rememberSaveable(text) { mutableStateOf(false) }
-    var truncated by remember(text) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable(enabled = open || truncated) { open = !open }) {
-        Text(text, color = color, style = MaterialTheme.typography.bodySmall,
-            maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
-            onTextLayout = { if (!open) truncated = it.hasVisualOverflow })
-        if (open || truncated) MetadataText(if (open) "Свернуть" else "Читать полностью", Lime.chipText)
+private fun SubscriptionDisclosure(open: Boolean, modifier: Modifier = Modifier, toggle: () -> Unit) {
+    val label = if (open) "Свернуть сведения о подписке" else "Развернуть сведения о подписке"
+    Box(modifier.semantics { contentDescription = label }.clickable(role = Role.Button, onClick = toggle)
+        .size(56.dp, 36.dp), contentAlignment = Alignment.Center) {
+        Row(Modifier.size(42.dp, 22.dp).background(Lime.ink.copy(alpha = .5f), CircleShape),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            if (open) WispIcon(Glyph.DOWN, Lime.acid, Modifier.size(16.dp).rotate(180f))
+            else repeat(3) { Box(Modifier.padding(horizontal = 2.dp).size(4.dp).background(Lime.acid, CircleShape)) }
+        }
     }
 }
 

@@ -31,10 +31,13 @@ final class HelperClient: @unchecked Sendable {
 
     /// Передаёт только пользовательские параметры; конфиг строит привилегированный helper.
     func start(rawURIs: [String], selectedRawURI: String, mode: String,
-               directDomains: [String], proxyDomains: [String]) async throws -> StartResult {
-        try await withConnection { proxy, reply in
+               directDomains: [String], proxyDomains: [String],
+               routingMode: String, allowLAN: Bool) async throws -> StartResult {
+        let region = routingMode == "russia" ? await RussianLists.load() : ""
+        return try await withConnection { proxy, reply in
             proxy.startTunnel(rawURIs, selectedRawURI: selectedRawURI, mode: mode,
-                              directDomains: directDomains, proxyDomains: proxyDomains) { error, startedAt, token in
+                              directDomains: directDomains, proxyDomains: proxyDomains,
+                              routingMode: routingMode, allowLAN: allowLAN, region: region) { error, startedAt, token in
                 if let error {
                     reply(.failure(ClientError.helperFailed(error)))
                 } else if let startedAt, let token {

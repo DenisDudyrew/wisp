@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-PLIST="/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.v5.plist"
+PLIST="/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.v6.plist"
 /usr/sbin/chown root:wheel "$PLIST"
 /bin/chmod 644 "$PLIST"
 

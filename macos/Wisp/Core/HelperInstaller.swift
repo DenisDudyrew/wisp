@@ -18,7 +18,7 @@ final class HelperInstaller {
     func ensureRegistered() throws {
         let appURL = URL(fileURLWithPath: "/Applications/Wisp.app", isDirectory: true)
         let helperURL = appURL.appendingPathComponent("Contents/Library/LaunchServices/com.denisdudyrew.wisp.helper")
-        let daemonURL = URL(fileURLWithPath: "/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.v5.plist")
+        let daemonURL = URL(fileURLWithPath: "/Library/LaunchDaemons/com.denisdudyrew.wisp.helper.v6.plist")
         guard Bundle.main.bundleURL.standardizedFileURL == appURL.standardizedFileURL,
               FileManager.default.isExecutableFile(atPath: helperURL.path),
               FileManager.default.fileExists(atPath: daemonURL.path) else {

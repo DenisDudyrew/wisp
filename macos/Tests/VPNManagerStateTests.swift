@@ -3,7 +3,7 @@ import Foundation
 // Test VPNManager with an in-memory profile and a helper that starts no processes.
 @MainActor
 final class HelperClient {
-    static var starts: [(String, String)] = []
+    static var starts: [(String, String, String, Bool)] = []
     static var stopCount = 0
     static var rejectNextStart = false
 
@@ -21,8 +21,9 @@ final class HelperClient {
     }
 
     func start(rawURIs: [String], selectedRawURI: String, mode: String,
-               directDomains: [String], proxyDomains: [String]) async throws -> StartResult {
-        Self.starts.append((selectedRawURI, mode))
+               directDomains: [String], proxyDomains: [String],
+               routingMode: String, allowLAN: Bool) async throws -> StartResult {
+        Self.starts.append((selectedRawURI, mode, routingMode, allowLAN))
         if Self.rejectNextStart {
             Self.rejectNextStart = false
             throw StartError.rejected
@@ -39,11 +40,14 @@ struct SharedConfig {
     enum DefaultsKey {
         static let selectedConfigId = "selected"
         static let smartMode = "mode"
+        static let routingMode = "routingMode"
+        static let allowLAN = "allowLAN"
         static let directDomains = "direct"
         static let proxyDomains = "proxy"
     }
 
     struct Defaults {
+        func bool(forKey key: String) -> Bool { Defaults.values[key] == "true" }
         func string(forKey key: String) -> String? {
             Defaults.values[key]
         }
@@ -74,6 +78,7 @@ enum VPNManagerStateTests {
     static func main() async {
         let vpn = VPNManager.shared
         await vpn.connect()
+        precondition(HelperClient.starts.last?.2 == "custom" && HelperClient.starts.last?.3 == false)
         guard let first = vpn.clashAPIToken else { fatalError("Missing session token") }
         precondition(vpn.state == .verifying, "A running helper does not establish traffic health")
         vpn.reportHealth(false, for: first)
@@ -98,6 +103,8 @@ enum VPNManagerStateTests {
         precondition(vpn.state == .on)
 
         SharedConfig.Defaults.values[SharedConfig.DefaultsKey.smartMode] = "manual"
+        SharedConfig.Defaults.values[SharedConfig.DefaultsKey.routingMode] = "russia"
+        SharedConfig.Defaults.values[SharedConfig.DefaultsKey.allowLAN] = "true"
         let switchedMode = await vpn.reconnect(rankedConfigId: "other")
         precondition(switchedMode && vpn.sessionMode == "manual")
         precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "test"))
@@ -110,8 +117,12 @@ enum VPNManagerStateTests {
 
         SharedConfig.Defaults.values[SharedConfig.DefaultsKey.smartMode] = "auto"
         HelperClient.rejectNextStart = true
+        SharedConfig.Defaults.values[SharedConfig.DefaultsKey.routingMode] = "all"
+        SharedConfig.Defaults.values[SharedConfig.DefaultsKey.allowLAN] = "false"
         let rejected = await vpn.reconnect(rankedConfigId: "test")
         precondition(!rejected && vpn.sessionMode == "manual" && vpn.state == .verifying)
+        precondition(HelperClient.starts.suffix(2).map { $0.2 } == ["all", "russia"])
+        precondition(HelperClient.starts.suffix(2).map { $0.3 } == [false, true])
         precondition(HelperClient.starts.suffix(2).map { $0.1 } == ["auto", "manual"])
         precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "other"))
 
@@ -123,6 +134,13 @@ enum VPNManagerStateTests {
         let refresh = await vpn.reconnect(rankedConfigId: "other", profilesChanged: true)
         precondition(!refresh && HelperClient.starts.count == starts + 1)
         precondition(!vpn.state.canDisconnect && vpn.clashAPIToken == nil)
+        await vpn.connect()
+        precondition(vpn.state.canDisconnect)
+        let stops = HelperClient.stopCount
+        await vpn.shutdown()
+        await vpn.connect()
+        await vpn.shutdown()
+        precondition(HelperClient.stopCount == stops + 1 && vpn.state == .off && vpn.clashAPIToken == nil)
         print("VPNManager state checks passed")
     }
 }

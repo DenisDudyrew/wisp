@@ -1,14 +1,18 @@
 # Platform status
 
-[Русский](../STATUS.md) · [Documentation](README.md) · 15 December 2026
+[Русский](../STATUS.md) · [Documentation](README.md) · 16 December 2026
 
-| Platform | Stable 1.0.8 | Supported features |
+| Platform | Stable 1.1.0 | Supported features |
 | --- | --- | --- |
-| macOS 14+, Apple Silicon | PKG build 101 | System tunnel, menu bar controls, subscriptions, domain rules, Smart Engine |
-| Android 8+, arm64-v8a and x86_64 | APK build 7 | VPN service, subscriptions, automatic selection, domain rules, notifications, widgets and Quick Settings |
+| macOS 14+, Apple Silicon | PKG build 105 | System tunnel, menu bar controls, subscriptions, domain rules, Smart Engine |
+| Android 8+, arm64-v8a and x86_64 | APK build 10 | VPN service, subscriptions, automatic selection, domain rules, notifications, widgets and Quick Settings |
 | Windows x64 | Experimental | Import, DPAPI profile storage and elevated sing-box process |
 
 The project owner completed daily-use acceptance of [1.0.6](https://github.com/DenisDudyrew/wisp/releases/tag/v1.0.6) on macOS and Android. Both clients maintain a local ranking for each network. In 1.0.8, checks every six hours during a VPN session update that ranking while keeping the active route.
+
+## [1.1.0](release-notes/RELEASE_NOTES_v1.1.0.md)
+
+Choose how to route traffic through Wisp. Send everything through the VPN, connect directly to Russian resources, tunnel only selected destinations or define custom rules. Check which rule applies to a domain in Settings.
 
 ## [1.0.8](release-notes/RELEASE_NOTES_v1.0.8.md)
 

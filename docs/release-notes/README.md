@@ -2,6 +2,7 @@
 
 [English](../en/release-notes/) · [Последний релиз](https://github.com/DenisDudyrew/wisp/releases/latest)
 
+- [Wisp 1.1.0 · Раздельное туннелирование](RELEASE_NOTES_v1.1.0.md)
 - [Wisp 1.0.8 · DNS и проверка соединения на Mac](RELEASE_NOTES_v1.0.8.md)
 - [Wisp 1.0.7 · подписки и активное подключение](RELEASE_NOTES_v1.0.7.md)
 - [Wisp 1.0.6 · macOS и Android](RELEASE_NOTES_v1.0.6.md)

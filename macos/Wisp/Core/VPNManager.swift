@@ -41,6 +41,8 @@ final class VPNManager: ObservableObject {
         let rawURIs: [String]
         let selectedURI: String
         let mode: String
+        let routingMode: String
+        let allowLAN: Bool
         let directDomains: [String]
         let proxyDomains: [String]
     }
@@ -49,6 +51,34 @@ final class VPNManager: ObservableObject {
     private var pollTask: Task<Void, Never>?
     /// true, пока идёт connect/disconnect — поллер в это время состояние не трогает.
     private var busy = false
+    private var shuttingDown = false
+
+    func shutdown() async {
+        guard !shuttingDown else { return }
+        shuttingDown = true
+        pollTask?.cancel()
+        operation = UUID()
+        // Allow an in-flight start to finish. The helper also watches for client exit.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while busy && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard state != .off else { return }
+        state = .disconnecting
+        do {
+            try await helper.stop()
+            clearSession()
+        } catch {
+            state = .error(error.localizedDescription)
+        }
+    }
+
+    private func clearSession() {
+        state = .off
+        clashAPIToken = nil
+        sessionMode = nil
+        appliedSettings = nil
+    }
     // Discard a poll reply that was requested before a start/stop operation.
     private var operation = UUID()
 
@@ -76,6 +106,9 @@ final class VPNManager: ObservableObject {
             rawURIs: ConfigStore.shared.allRawUris(),
             selectedURI: selectedURI,
             mode: mode,
+            // Legacy custom lists remain active. Empty custom lists route everything via VPN.
+            routingMode: defaults.string(forKey: SharedConfig.DefaultsKey.routingMode) ?? "custom",
+            allowLAN: defaults.bool(forKey: SharedConfig.DefaultsKey.allowLAN),
             directDomains: (defaults.string(forKey: SharedConfig.DefaultsKey.directDomains) ?? "")
                 .split(whereSeparator: \.isNewline).map(String.init),
             proxyDomains: (defaults.string(forKey: SharedConfig.DefaultsKey.proxyDomains) ?? "")
@@ -84,7 +117,7 @@ final class VPNManager: ObservableObject {
     }
 
     func connect(rankedConfigId: String? = nil) async {
-        guard !busy else { return }
+        guard !shuttingDown, !busy else { return }
         guard let settings = connectionSettings(rankedConfigId: rankedConfigId) else {
             state = .error("Сначала добавь и выбери точку")
             return
@@ -103,7 +136,7 @@ final class VPNManager: ObservableObject {
     }
 
     func reconnect(rankedConfigId: String?, profilesChanged: Bool = false) async -> Bool {
-        guard !busy, state.canDisconnect,
+        guard !shuttingDown, !busy, state.canDisconnect,
               let settings = connectionSettings(rankedConfigId: rankedConfigId) else { return false }
         let previous = profilesChanged ? nil : appliedSettings
         busy = true
@@ -140,12 +173,15 @@ final class VPNManager: ObservableObject {
     }
 
     private func start(_ settings: ConnectionSettings) async throws {
+        guard !shuttingDown else { throw CancellationError() }
         let result = try await helper.start(
             rawURIs: settings.rawURIs,
             selectedRawURI: settings.selectedURI,
             mode: settings.mode,
             directDomains: settings.directDomains,
-            proxyDomains: settings.proxyDomains
+            proxyDomains: settings.proxyDomains,
+            routingMode: settings.routingMode,
+            allowLAN: settings.allowLAN
         )
         appliedSettings = settings
         sessionMode = settings.mode
@@ -153,7 +189,7 @@ final class VPNManager: ObservableObject {
     }
 
     func disconnect() {
-        guard !busy else { return }
+        guard !shuttingDown, !busy else { return }
         busy = true
         operation = UUID()
         state = .disconnecting
@@ -165,10 +201,7 @@ final class VPNManager: ObservableObject {
                 state = clashAPIToken == nil ? .error(error.localizedDescription) : .degraded(error.localizedDescription)
                 return
             }
-            state = .off
-            clashAPIToken = nil
-            sessionMode = nil
-            appliedSettings = nil
+            clearSession()
         }
     }
 

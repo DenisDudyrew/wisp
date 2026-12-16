@@ -19,6 +19,15 @@ final class AppState: ObservableObject {
         }
     }
 
+    @Published var favorites = Set(UserDefaults.standard.stringArray(forKey: "favorites") ?? []) {
+        didSet { UserDefaults.standard.set(Array(favorites), forKey: "favorites") }
+    }
+    @Published var pinned = Set(UserDefaults.standard.stringArray(forKey: "pinned") ?? []) {
+        didSet { UserDefaults.standard.set(Array(pinned), forKey: "pinned") }
+    }
+    // Keep names saved in earlier builds.
+    let aliases = UserDefaults.standard.dictionary(forKey: "subscriptionNames") as? [String: String] ?? [:]
+    @Published private(set) var recent = UserDefaults.standard.stringArray(forKey: "recent") ?? []
     @Published var configs: [ConfigStore.StoredConfig] = []
     @Published var subscriptions: [ConfigStore.StoredSubscription] = []
     @Published var selectedId: String? {
@@ -42,7 +51,7 @@ final class AppState: ObservableObject {
         didSet { SharedConfig.sharedDefaults.set(proxyDomainsText, forKey: SharedConfig.DefaultsKey.proxyDomains) }
     }
     /// Тост о фактической смене активной точки. Включён по умолчанию,
-    /// отключается в настройках рядом с режимами выбора.
+    /// отключается в разделе «Приложение» настроек.
     @Published var failoverNotifications: Bool {
         didSet { SharedConfig.sharedDefaults.set(failoverNotifications, forKey: SharedConfig.DefaultsKey.failoverNotifications) }
     }
@@ -146,6 +155,10 @@ final class AppState: ObservableObject {
 
     private func noteActivePoint(_ tag: String?) {
         guard let tag else { return }
+        if recent.first != tag {
+            recent = Array(([tag] + recent.filter { $0 != tag }).prefix(10))
+            UserDefaults.standard.set(recent, forKey: "recent")
+        }
         defer { lastActiveTag = tag }
         guard failoverNotifications, let previous = lastActiveTag, previous != tag else { return }
         let name = configs.first { $0.outboundTag == tag }?.name ?? "другую точку"
@@ -432,6 +445,38 @@ final class AppState: ObservableObject {
     }
 
     var canChangeConnectionSettings: Bool { !connectionIsChanging }
+
+    func applyRouting(_ policy: RoutingPolicy) async -> Bool {
+        guard canChangeConnectionSettings else { return false }
+        let defaults = SharedConfig.sharedDefaults
+        let oldMode = defaults.string(forKey: SharedConfig.DefaultsKey.routingMode)
+        let oldLAN = defaults.bool(forKey: SharedConfig.DefaultsKey.allowLAN)
+        let oldDirect = directDomainsText
+        let oldProxy = proxyDomainsText
+        defaults.set(policy.mode, forKey: SharedConfig.DefaultsKey.routingMode)
+        defaults.set(policy.allowLan, forKey: SharedConfig.DefaultsKey.allowLAN)
+        directDomainsText = policy.directDomains.joined(separator: "\n")
+        proxyDomainsText = policy.proxyDomains.joined(separator: "\n")
+        if vpn.state.canDisconnect, !(await applyConnectionSettings()) {
+            defaults.set(oldMode, forKey: SharedConfig.DefaultsKey.routingMode)
+            defaults.set(oldLAN, forKey: SharedConfig.DefaultsKey.allowLAN)
+            directDomainsText = oldDirect
+            proxyDomainsText = oldProxy
+            return false
+        }
+        return true
+    }
+
+    func connectManually(_ id: String) async {
+        guard canChangeConnectionSettings, configs.contains(where: { $0.id == id }) else { return }
+        let previous = selectedId
+        await selectPoint(id)
+        if smartMode != .manual {
+            await changeMode(.manual)
+            if smartMode != .manual { selectedId = previous; return }
+        }
+        if !vpn.state.canDisconnect, selectedId == id { await toggleConnection() }
+    }
 
     func selectPoint(_ id: String) async {
         guard canChangeConnectionSettings, configs.contains(where: { $0.id == id }) else { return }

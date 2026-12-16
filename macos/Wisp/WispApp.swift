@@ -1,8 +1,24 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class WispAppDelegate: NSObject, NSApplicationDelegate {
+    private var quitting = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !quitting else { return .terminateLater }
+        quitting = true
+        Task {
+            await VPNManager.shared.shutdown()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 @main
 struct WispApp: App {
+    @NSApplicationDelegateAdaptor(WispAppDelegate.self) private var delegate
     @StateObject private var state = AppState()
 
     var body: some Scene {
@@ -13,6 +29,10 @@ struct WispApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 540, height: 620)
+
+        .commands {
+            CommandGroup(replacing: .appSettings) { OpenSettingsCommand() }
+        }
 
         MenuBarExtra {
             MenuBarView()

@@ -15,7 +15,10 @@ import java.net.Inet6Address
 import java.net.NetworkInterface as JavaNetworkInterface
 import java.security.MessageDigest
 
-internal class AndroidTunnel(private val vpn: WispVpnService) : PlatformInterface, AutoCloseable {
+internal class AndroidTunnel(
+    private val vpn: WispVpnService,
+    private val excludedPackages: Set<String>,
+) : PlatformInterface, AutoCloseable {
     private val connectivity = vpn.getSystemService(ConnectivityManager::class.java)
     private var descriptor: ParcelFileDescriptor? = null
     @Volatile
@@ -59,6 +62,14 @@ internal class AndroidTunnel(private val vpn: WispVpnService) : PlatformInterfac
         }
         // Wisp's shared configuration routes both address families through the tunnel.
         builder.addRoute("0.0.0.0", 0).addRoute("::", 0)
+        // Android excludes the entire UID before sing-box sees DNS or traffic.
+        for (name in excludedPackages) {
+            try {
+                builder.addDisallowedApplication(name)
+            } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                // A stale preference for an uninstalled app must not break VPN startup.
+            }
+        }
         underlying?.let { builder.setUnderlyingNetworks(arrayOf(it)) }
         val next = checkNotNull(builder.establish()) { "VPN permission was revoked" }
         descriptor?.close()

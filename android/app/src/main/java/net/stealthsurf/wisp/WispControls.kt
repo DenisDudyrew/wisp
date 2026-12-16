@@ -79,7 +79,7 @@ internal object WispControls {
         try {
             context.getSystemService(StatusBarManager::class.java).requestAddTileService(
                 ComponentName(context, WispTileService::class.java), "Wisp",
-                Icon.createWithResource(context, R.drawable.ic_notification), context.mainExecutor,
+                Icon.createWithResource(context, R.drawable.ic_tile_wisp), context.mainExecutor,
             ) { result ->
                 when (result) {
                     StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> message("Плитка Wisp уже в шторке")
