@@ -10,6 +10,7 @@
 
 ## Как устроен клиент
 
+- [Разработка, структура проекта и схемы работы](DEVELOPMENT.md)
 - [Статус платформ](STATUS.md) и [план развития](PLAN.md)
 - [Интерфейс и макеты](UX.md), [интерактивный прототип](../design-prototype/README.md) и [второй вариант](../app/README.md)
 - [Архитектура, Smart Engine и DNS](ARCHITECTURE.md)

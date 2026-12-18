@@ -2,7 +2,7 @@
 
 [English](en/ARCHITECTURE.md) · [Документация](README.md)
 
-Архитектура текущего кода для macOS Apple Silicon. [Диаграммы системы](../README.md#системный-анализ) · [Статус платформ](STATUS.md)
+Архитектура текущего кода для macOS Apple Silicon. [Диаграммы системы](DEVELOPMENT.md#системный-анализ) · [Статус платформ](STATUS.md)
 
 ## Компоненты
 

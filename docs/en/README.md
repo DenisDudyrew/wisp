@@ -12,6 +12,7 @@
 
 ## Development
 
+- [Development workflow and repository layout](DEVELOPMENT.md)
 - [System architecture, Smart Engine, routing and DNS](ARCHITECTURE.md)
 - [Security model and operational limits](SECURITY.md)
 - [Build a macOS installer](STAGE0-macOS.md) or [build an Android APK](Android.md#build-from-source)

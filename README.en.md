@@ -1,50 +1,46 @@
 # Wisp
 
-[Русский](README.md) · **English** · [Documentation](docs/en/README.md)
+[Русский](README.md) · **English**
 
-Wisp is an open-source VPN client for macOS and Android. Bring a server link or an HTTPS subscription from your provider. Wisp checks that traffic can get through and looks for another working server if the current one fails.
+Wisp is an open-source VPN client for macOS and Android. Add a subscription and Wisp picks a server for you. If the connection drops, it tries another server from your list.
 
-**[Download for macOS and Android · SHA-256](https://github.com/DenisDudyrew/wisp/releases/latest)** · [Release notes](docs/en/release-notes/)
+**You’ll need your own server link or a subscription from a provider.** Wisp doesn’t supply servers.
 
-| Platform | Requirements | Guide |
+## Download and install
+
+Open the [latest Wisp release](https://github.com/DenisDudyrew/wisp/releases/latest) and look under **Assets**.
+
+| Device | Download | Installation |
 | --- | --- | --- |
-| macOS | Apple Silicon, macOS 14 or later, administrator access | [Install or update](docs/en/INSTALL-macOS.md) |
-| Android | Android 8 or later, arm64-v8a or x86_64 | [Install, configure and build](docs/en/Android.md) |
-| Windows | Experimental x64 client for Windows 10 and 11 | [Build from source](windows/README.md) |
+| Apple silicon Mac running macOS 14 or later | `.pkg` | [Mac guide](docs/en/INSTALL-macOS.md) · requires administrator access |
+| Phone or tablet running Android 8 or later | `.apk` | [Android guide](docs/en/Android.md) |
 
 ## Connect for the first time
 
-1. Install Wisp and choose **Добавить точку или подписку** (Add a server or subscription).
-2. Paste a share link or an HTTPS subscription URL. For a partially supported list, Wisp reports the skipped lines and the reason.
-3. Choose **Авто** (Auto), press the power button and accept the system VPN prompt if shown. Wait for **Подключено** (Connected).
-4. To use one specific server, select it and switch to **Вручную** (Manual). A checkmark shows the saved choice. The lime border marks the server carrying traffic.
+1. Copy your server link or subscription URL from your provider.
+2. Open Wisp and select **Добавить точку или подписку** (Add a server or subscription). In Wisp, a “точка” is a server.
+3. Paste the link and confirm. If your subscription includes multiple servers, they’ll appear in the list.
+4. Leave **Авто** (Auto) selected and press the power button. Approve the system VPN prompt if it appears.
+5. Wait for **Подключено** (Connected). Press the power button again to disconnect.
 
-[Auto, Speed and Stability](docs/en/ARCHITECTURE.md) share a local ranking for each network and check the active connection at different intervals. A successful check confirms access to the probe endpoints. Individual sites can still fail.
+## Choose a mode
 
-## Profiles and routing
-
-Wisp reads individual links and plain or Base64-encoded URI lists. Supported protocols include VLESS with REALITY, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS4/4a/5, HTTP(S), AnyTLS, Naive HTTPS/QUIC and WireGuard. Clash YAML, internal `v2rayn://` links, WireGuard `.conf` files, XHTTP, mKCP and legacy QUIC transports for VLESS, VMess or Trojan are outside the current importer.
-
-You can route domains directly or through the VPN. If rules overlap, **Always through VPN** takes priority. Direct destinations can see your network's public IP. Read the [DNS limitations](docs/en/ARCHITECTURE.md#routing-and-dns) and [security model](docs/en/SECURITY.md) before relying on these rules.
-
-## Development
-
-```sh
-cargo test --manifest-path core/Cargo.toml --locked
-git config --local core.hooksPath .githooks
-```
-
-Start a branch from current `main`. The pre-commit hook increments the patch version in [Version.xcconfig](Version.xcconfig) once per application branch. Documentation-only commits leave the version unchanged. Stage a deliberate version change yourself for minor or major releases. Resolve duplicate version numbers before merging concurrent branches. Android also needs an increasing `versionCode`.
-
-| Directory | Contents |
+| Mode | When to use it |
 | --- | --- |
-| [core](core/) | Rust parsers, sing-box configuration generator and UniFFI bindings |
-| [macos](macos/) | SwiftUI application, local storage and privileged helper |
-| [android](android/) | Kotlin, Compose, VpnService and libbox |
-| [windows](windows/) | WPF application and Rust CLI |
-| [scripts](scripts/), [packaging](packaging/), [workflows](.github/workflows/) | Build scripts, installers and manually triggered CI |
-| [app](app/) and [design-prototype](design-prototype/) | Interactive interface prototypes |
+| **Авто** (Auto) | Everyday use. Wisp remembers how servers performed on your current network. |
+| **Скорость** (Speed) | Games and calls where low latency matters. |
+| **Стабильность** (Stability) | Long sessions where you want to avoid interruptions. |
+| **Вручную** (Manual) | When you need a specific country or server. Select a server in the list and switch to this mode. |
 
-[Build for Mac](docs/en/STAGE0-macOS.md) · [Architecture and diagrams](docs/en/ARCHITECTURE.md) · [Platform status](docs/en/STATUS.md) · [Roadmap](docs/en/PLAN.md)
+## More ways to use Wisp
 
-Wisp source is available under the [MIT License](LICENSE). See [third-party notices](docs/THIRD_PARTY_NOTICES.md) for sing-box and bundled licenses.
+- **Set rules for websites.** Open your bank’s website directly and always use the VPN for your work portal. Sites you access directly can see your usual public IP address.
+- **Compare servers.** Sort the list by latency. A lower number in milliseconds means a quicker response.
+- **On Mac**, control the VPN from the menu bar. Closing the window keeps you connected. Quitting Wisp disconnects the VPN.
+- **On Android**, add a home screen widget or a Wisp tile in Quick Settings.
+
+### Why are some servers missing?
+
+Wisp shows which lines it skipped and why. If your provider offers several subscription formats, choose a list of links instead of Clash YAML. [Supported formats and limitations](docs/en/DEVELOPMENT.md#profiles-and-routing)
+
+[Release notes](docs/en/release-notes/) · [Documentation](docs/en/README.md) · [Report an issue](https://github.com/DenisDudyrew/wisp/issues) · [MIT license](LICENSE)
