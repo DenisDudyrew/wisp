@@ -53,6 +53,10 @@ internal fun PointRow(
     enabled: Boolean,
     ping: Int?,
     measuredAt: Long?,
+    preferred: Boolean,
+    prefer: () -> Unit,
+    summary: () -> String?,
+    reason: String,
     automatic: Boolean,
     favorite: Boolean,
     pinned: Boolean,
@@ -84,6 +88,8 @@ internal fun PointRow(
             Box {
                 ProtocolTile(point.protocol, active)
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text(if (preferred) "Убрать предпочтение в Авто" else "Предпочитать в режиме Авто") },
+                        onClick = { menu = false; prefer() })
                     DropdownMenuItem(text = { Text("Подключиться вручную") }, onClick = { menu = false; manual() })
                     DropdownMenuItem(text = { Text(if (favorite) "Убрать из избранного" else "В избранное") },
                         onClick = { menu = false; toggleFavorite() })
@@ -117,6 +123,9 @@ internal fun PointRow(
                             ?: if (TcpEndpoint.forPoint(point) == null) "UDP" else "TCP"
                     }
                     MetadataText("$endpoint:${point.port} · $transport", Lime.textMuted)
+                    summary()?.let { MetadataText(it, Lime.textMuted) }
+                    if (active) MetadataText(reason, Lime.textMuted)
+                    else if (preferred) MetadataText("Предпочтительная точка в Авто", Lime.textMuted)
                     MetadataText(measuredAt?.let { "Замер: ${formatDate(it, updatedFormatter)}" } ?: "Нет замера", Lime.textMuted)
                 }
                 if (checking || active) {
@@ -203,10 +212,8 @@ internal fun PointGroupHeader(
     var details by rememberSaveable(source?.id) { mutableStateOf(false) }
     val days = metadata?.expiresAt?.let { kotlin.math.ceil((it - System.currentTimeMillis()) / 86_400_000.0).toInt() }
     val visible = expanded && details
-    val warning = listOfNotNull(source?.lastFailure, source?.importWarning).filter { it.isNotBlank() }
-        .joinToString("\n").takeIf { it.isNotEmpty() }
     val announcement = metadata?.announcement?.trim()?.takeIf { expanded && it.isNotEmpty() }
-    val notice = warning ?: announcement
+    val notice = announcement
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -251,15 +258,15 @@ internal fun PointGroupHeader(
                     }
                     if (notice != null) {
                         Text(notice, style = MaterialTheme.typography.bodySmall,
-                            color = if (warning == null) Lime.chipText else Lime.amber,
+                            color = Lime.chipText,
                             maxLines = if (visible) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (visible) {
-                        if (warning != null && announcement != null) MetadataText(announcement, Lime.chipText)
                         MetadataText("Следующее обновление: " + formatDate(source.nextRefreshAt, updatedFormatter), Lime.chipText)
                         val updated = "Обновлено: ${formatDate(source.refreshedAt, updatedFormatter)}"
                         val period = metadata?.updateIntervalHours?.let { "Автообновление: $it ч" }
-                        MetadataText(listOfNotNull(updated, period).joinToString("  ·  "), Lime.chipText)
+                        MetadataText(updated, Lime.chipText)
+                        period?.let { MetadataText(it, Lime.chipText) }
                         val used = metadata?.usedBytes
                         val total = metadata?.totalBytes
                         if (used != null || total != null) {
@@ -282,15 +289,17 @@ internal fun PointGroupHeader(
                                 )
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Spacer(Modifier.weight(1f))
-                            metadata?.supportUrl?.let { url ->
-                                CardAction(Glyph.SUPPORT, "Поддержка провайдера", Lime.chipText, true) { openSupport(url) }
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            SubscriptionDisclosure(true) { details = false }
+                            Row(Modifier.align(Alignment.CenterEnd)) {
+                                metadata?.supportUrl?.let { url ->
+                                    CardAction(Glyph.SUPPORT, "Поддержка провайдера", Lime.chipText, true) { openSupport(url) }
+                                }
+                                CardAction(Glyph.DELETE, "Удалить подписку", Lime.amber, enabled, delete)
                             }
-                            CardAction(Glyph.DELETE, "Удалить подписку", Lime.amber, enabled, delete)
                         }
                     }
-                    if (expanded && (notice != null || visible)) {
+                    if (expanded && notice != null && !visible) {
                         SubscriptionDisclosure(visible, Modifier.align(Alignment.CenterHorizontally)) { details = !details }
                     }
                 }

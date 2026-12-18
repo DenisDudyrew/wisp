@@ -8,12 +8,55 @@ import SystemConfiguration
 final class QualityHistoryStore {
     enum Outcome: String, Codable { case reachable, inconclusive, failed, stable }
 
+    struct Sample: Codable {
+        let date: Date
+        let ping: Int?
+        let seconds: Int?
+    }
+
     struct Entry: Codable {
         static let defaultRating = 3
 
         var rating = Self.defaultRating
         var checkedAt = Date.distantPast
         var outcome: Outcome?
+        var samples: [Sample]?
+
+        mutating func add(_ date: Date, _ ping: Int?, seconds: Int? = nil) {
+            samples = Array(((samples ?? []) + [Sample(date: date, ping: ping, seconds: seconds)]).suffix(64))
+        }
+
+        func recent(_ now: Date) -> [Sample] {
+            (samples ?? []).filter { (0..<604800).contains(now.timeIntervalSince($0.date)) }
+        }
+
+        func score(_ mode: String, now: Date) -> Double {
+            let data = recent(now)
+            guard !data.isEmpty else { return 0.5 }
+            let weights: [Double]
+            switch mode {
+            case "speed": weights = [20, 5, 65, 10]
+            case "stability": weights = [40, 40, 5, 15]
+            default: weights = [30, 25, 20, 10]
+            }
+            var sum = 0.0, total = 0.0
+            var previous: Int?
+            for sample in data {
+                let age = exp(-now.timeIntervalSince(sample.date) / 172800)
+                func add(_ index: Int, _ quality: Double) {
+                    sum += weights[index] * age * quality
+                    total += weights[index] * age
+                }
+                add(0, sample.ping == nil ? 0 : 1)
+                if let seconds = sample.seconds { add(1, min(1, Double(seconds) / 600)) }
+                if let ping = sample.ping {
+                    add(2, 100 / (100 + Double(ping)))
+                    if let previous { add(3, 30 / (30 + Double(abs(previous - ping)))) }
+                    previous = ping
+                } else { previous = nil }
+            }
+            return (sum + 15) / (total + 30)
+        }
     }
 
     private struct Store: Codable {
@@ -40,19 +83,30 @@ final class QualityHistoryStore {
         }
     }
 
-    func ordered(_ tags: [String], on network: String?) -> [String] {
+    func ordered(_ tags: [String], on network: String?, mode: String = "auto", preferred: String? = nil) -> [String] {
         let entries = network.flatMap { store.networks[$0] } ?? [:]
+        let now = Date()
+        let scores = entries.mapValues { $0.score(mode, now: now) }
+        func priority(_ tag: String) -> Int {
+            if let last = entries[tag]?.samples?.last, last.ping == nil,
+               (0..<300).contains(now.timeIntervalSince(last.date)) { return 2 }
+            return mode == "auto" && tag == preferred ? 0 : 1
+        }
         return tags.sorted { left, right in
+            if priority(left) != priority(right) { return priority(left) < priority(right) }
+            let a = scores[left] ?? 0.5, b = scores[right] ?? 0.5
+            if a != b { return a > b }
             let lhs = entries[left] ?? Entry()
             let rhs = entries[right] ?? Entry()
             return (lhs.rating, lhs.checkedAt, left) < (rhs.rating, rhs.checkedAt, right)
         }
     }
 
-    func record(_ tag: String, outcome: Outcome, on network: String, at now: Date = Date()) {
+    func record(_ tag: String, outcome: Outcome, ping: Int? = nil, seconds: Int? = nil, on network: String, at now: Date = Date()) {
         var entry = store.networks[network]?[tag] ?? Entry()
         entry.checkedAt = now
         entry.outcome = outcome
+        if let ping { entry.add(now, ping, seconds: seconds) }
         store.networks[network, default: [:]][tag] = entry
         save()
     }
@@ -63,18 +117,20 @@ final class QualityHistoryStore {
             var entry = store.networks[network]?[failedTag] ?? Entry()
             entry.rating = min(5, entry.rating + 1)
             entry.outcome = .failed
-            store.networks[network]?[failedTag] = entry
+            entry.add(Date(), nil, seconds: 0)
+            store.networks[network, default: [:]][failedTag] = entry
         }
         save()
     }
 
-    func recordBackgroundCheck(reachable: Set<String>, failed: Set<String>, on network: String, at now: Date = Date()) {
+    func recordBackgroundCheck(reachable: Set<String>, failed: Set<String>, delays: [String: Int] = [:], on network: String, at now: Date = Date()) {
         guard !reachable.isEmpty || !failed.isEmpty else { return }
         var entries = store.networks[network, default: [:]]
         for tag in reachable {
             var entry = entries[tag] ?? Entry()
             entry.checkedAt = now
             entry.outcome = .reachable
+            if let ping = delays[tag] { entry.add(now, ping) }
             if entry.rating > Entry.defaultRating { entry.rating -= 1 }
             entries[tag] = entry
         }
@@ -86,6 +142,7 @@ final class QualityHistoryStore {
             } else {
                 entry.rating = min(5, entry.rating + 1)
                 entry.outcome = .failed
+                entry.add(now, nil, seconds: 0)
             }
             entries[tag] = entry
         }
@@ -103,6 +160,16 @@ final class QualityHistoryStore {
         }
         store.networks[network, default: [:]][tag] = entry
         save()
+    }
+
+    func reset() {
+        store = Store()
+        save()
+    }
+
+    func summary(_ tag: String) -> String? {
+        guard let key = Self.networkKey(), let data = store.networks[key]?[tag]?.recent(Date()), data.count >= 5 else { return nil }
+        return "Успешные проверки за 7 дней: \(data.filter { $0.ping != nil }.count * 100 / data.count)% из \(data.count)"
     }
 
     static func networkKey() -> String? {

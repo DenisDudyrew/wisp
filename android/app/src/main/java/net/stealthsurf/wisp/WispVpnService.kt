@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.firstOrNull
 import org.json.JSONObject
 import uniffi.wisp_core.ConfigInfo
 import uniffi.wisp_core.RoutingPolicy
@@ -43,6 +45,7 @@ internal data class VpnState(
     val status: VpnStatus = VpnStatus.OFF,
     val point: ConfigInfo? = null,
     val progress: String? = null,
+    val choiceReason: String? = null,
     val measuredAt: Map<String, Long> = emptyMap(),
     val pings: Map<String, Int?> = emptyMap(),
     val probeProgress: ProbeProgress? = null,
@@ -327,25 +330,24 @@ class WispVpnService : VpnService() {
         val ratings = PointRatings(this@WispVpnService)
         val byId = nodes.associateBy { it.id }
         var active: ConfigInfo? = null
-        var routeTag = selected.id
+        var routeTag: String? = selected.id
         var preferred = previousPoint
         var network = platform.networkKey()
         var workingSince = 0L
-        var rewarded = false
         var lostNotified = false
         var lastGood: ConfigInfo? = null
         var nextScan = SystemClock.elapsedRealtime() + POINT_SCAN_INTERVAL_MS
         var scan: Job? = null
 
-        suspend fun verify(point: ConfigInfo): Int? {
-            repeat(2) { attempt ->
+        suspend fun verify(point: ConfigInfo, retry: Boolean): Int? {
+            repeat(if (retry) 2 else 1) { attempt ->
                 val result = withContext(Dispatchers.IO) {
-                    platform.vpnNetwork()?.let(clash::verifiedDelay)
+                    platform.vpnNetwork()?.let { clash.verifiedDelay(it) }
                 }
                 if (result != null || platform.networkKey() != network) return result
-                if (attempt == 0) {
+                if (retry && attempt == 0) {
                     publish(ticket, if (lastGood == null) VpnStatus.SEARCHING else VpnStatus.RECOVERING, point, "Повторяем проверку")
-                    delay(1_000)
+                    delay(300)
                 }
             }
             return null
@@ -355,7 +357,7 @@ class WispVpnService : VpnService() {
             val scanNetwork = network ?: return
             if (active == null || scan?.isActive == true) return
             scan = launch {
-                val passing = mutableSetOf<String>()
+                val passing = mutableMapOf<String, Int>()
                 val failing = mutableSetOf<String>()
                 var completed = 0
                 mutableState.update { it.copy(probeProgress = ProbeProgress(0, nodes.size)) }
@@ -368,7 +370,7 @@ class WispVpnService : VpnService() {
                             return@collect
                         }
                         when (result) {
-                            is ClashClient.PointProbe.Reachable -> passing += tag
+                            is ClashClient.PointProbe.Reachable -> passing[tag] = result.milliseconds
                             ClashClient.PointProbe.Failed -> failing += tag
                             ClashClient.PointProbe.Unavailable -> Unit
                         }
@@ -382,7 +384,7 @@ class WispVpnService : VpnService() {
                         }
                     }
                     if (platform.networkKey() == scanNetwork && active != null) {
-                        ratings.recordPass(scanNetwork, passing, failing, background = true)
+                        ratings.recordPass(scanNetwork, passing, failing)
                     }
                 } finally {
                     if (epoch == ticket) mutableState.update { it.copy(probeProgress = null) }
@@ -392,13 +394,13 @@ class WispVpnService : VpnService() {
 
         launch { checkRequests.collect { scanPoints() } }
 
-        try {
-            while (isActive) {
+        suspend fun runChecks() {
+            while (currentCoroutineContext().isActive) {
                 val observedNetwork = platform.networkKey()
                 if (network != observedNetwork) {
                     scan?.cancel()
                     network = observedNetwork
-                    preferred = active?.id
+                    preferred = active?.id ?: lastGood?.id ?: preferred
                     active = null
                     workingSince = 0
                     mutableState.update { it.copy(pings = emptyMap(), measuredAt = emptyMap()) }
@@ -411,19 +413,16 @@ class WispVpnService : VpnService() {
 
                 val previouslyActive = active
                 if (previouslyActive != null) {
-                    val elapsed = verify(previouslyActive)
+                    val elapsed = verify(previouslyActive, retry = true)
                     if (platform.networkKey() != network) continue
                     if (elapsed != null) {
                         val now = SystemClock.elapsedRealtime()
-                        if (!rewarded && now - workingSince >= 60_000) {
-                            ratings.reward(network, previouslyActive.id)
-                            rewarded = true
-                        }
+                        ratings.recordPass(network, mapOf(previouslyActive.id to elapsed), emptySet(), (now - workingSince) / 1000)
                         mutableState.update { it.copy(pings = it.pings + (previouslyActive.id to elapsed),
                             measuredAt = it.measuredAt + (previouslyActive.id to System.currentTimeMillis())) }
                         publish(ticket, VpnStatus.CONNECTED, previouslyActive)
                         if (now >= nextScan) {
-                            scanPoints()
+                            if (!platform.isMetered()) scanPoints()
                             nextScan = now + POINT_SCAN_INTERVAL_MS
                         }
                         delay(interval)
@@ -434,7 +433,11 @@ class WispVpnService : VpnService() {
                     workingSince = 0
                 }
 
-                val ordered = if (ranked) ratings.order(nodes.map { it.id }, network) else listOf(selected.id)
+                val ordered = if (ranked) {
+                    val key = network
+                    val preference = uiPreferences().getString("autoPreferred", null)
+                    withContext(Dispatchers.Default) { ratings.order(nodes.map { it.id }, key, mode, preference) }
+                } else listOf(selected.id)
                 val first = preferred?.takeIf { it in ordered }
                 preferred = null
                 val candidates = when {
@@ -443,7 +446,31 @@ class WispVpnService : VpnService() {
                     else -> ordered
                 }
                 val failed = linkedSetOf<String>()
-                for ((index, tag) in candidates.withIndex()) {
+                previouslyActive?.let { failed.add(it.id) }
+                // Give the top choice one direct attempt. Race backups without touching
+                // the selector, then verify the winner over Android's VPN network.
+                val pending = candidates.toMutableList()
+                var index = -1
+                while (pending.isNotEmpty()) {
+                    index++
+                    if (platform.networkKey() != network) break
+                    val tag = if (pending.size == 1 || (index == 0 && previouslyActive == null)) {
+                        pending.removeAt(0)
+                    } else {
+                        val rejected = mutableSetOf<String>()
+                        val winner = probePoints(pending.toList(), parallelism = 6) { id ->
+                            id to clash.probePoint(id)
+                        }.firstOrNull { (id, result) ->
+                            if (result == ClashClient.PointProbe.Failed) rejected.add(id)
+                            result is ClashClient.PointProbe.Reachable
+                        }
+                        pending.removeAll(rejected)
+                        failed.addAll(rejected)
+                        // If the local API was unavailable, fall back to a real tunnel check.
+                        val next = winner?.first ?: pending.firstOrNull() ?: break
+                        pending.remove(next)
+                        next
+                    }
                     if (platform.networkKey() != network) break
                     val point = byId.getValue(tag)
                     val progress = if (ranked) "Точка ${index + 1} из ${candidates.size}" else "Проверяем трафик"
@@ -452,7 +479,7 @@ class WispVpnService : VpnService() {
                         if (!withContext(Dispatchers.IO) { clash.select(tag) }) continue
                         routeTag = tag
                     }
-                    val elapsed = verify(point)
+                    val elapsed = verify(point, retry = !ranked)
                     if (platform.networkKey() != network) break
                     mutableState.update { it.copy(pings = it.pings + (tag to elapsed),
                             measuredAt = it.measuredAt + (tag to System.currentTimeMillis())) }
@@ -464,10 +491,19 @@ class WispVpnService : VpnService() {
                     active = point
                     lastGood = point
                     workingSince = SystemClock.elapsedRealtime()
-                    ratings.recordPass(network, setOf(tag), failed)
+                    ratings.recordPass(network, mapOf(tag to elapsed), failed - tag)
+                    val reason = when {
+                        !ranked -> if (mode == "manual") "Выбрана вручную" else "Единственная точка"
+                        tag == first -> "Восстановлен предыдущий маршрут"
+                        index > 0 -> "Первая рабочая из ${index + 1} проверенных"
+                        mode == "auto" && tag == uiPreferences().getString("autoPreferred", null) -> "Авто · предпочтительная точка"
+                        else -> modeHint(mode)
+                    }
+                    mutableState.update { it.copy(choiceReason = "$reason · при выборе $elapsed мс") }
                     publish(ticket, VpnStatus.CONNECTED, point)
                     when {
                         old != null && old.id != tag -> {
+                            ratings.switched(old.name, point.name)
                             if (uiPreferences().getBoolean(NOTIFY_POINT_SWITCH, true)) {
                                 WispNotifications.event(this@WispVpnService, "VPN сменил точку", point.name)
                             }
@@ -480,16 +516,32 @@ class WispVpnService : VpnService() {
 
                 if (platform.networkKey() != network) continue
                 if (active == null) {
-                    ratings.recordPass(network, emptySet(), failed)
                     publish(ticket, VpnStatus.RECOVERING, lastGood, "Ждём рабочее соединение")
                     if (!lostNotified) {
                         WispNotifications.event(this@WispVpnService, "VPN ищет соединение", "Wisp продолжит попытки автоматически")
                         lostNotified = true
                     }
-                    delay(5_000)
+                    delay(1_500)
                 } else {
                     delay(interval)
                 }
+            }
+        }
+
+        var initial = true
+        try {
+            platform.linkChanges.collectLatest {
+                if (!initial) {
+                    scan?.cancel()
+                    preferred = active?.id ?: lastGood?.id ?: preferred
+                    active = null
+                    workingSince = 0
+                    // A cancelled selector request may have already changed the native route.
+                    if (ranked) routeTag = null
+                    publish(ticket, VpnStatus.RECOVERING, lastGood, "Проверяем сеть")
+                }
+                initial = false
+                runChecks()
             }
         } finally {
             scan?.cancel()

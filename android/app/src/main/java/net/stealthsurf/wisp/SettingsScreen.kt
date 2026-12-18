@@ -361,6 +361,16 @@ internal fun SettingsScreen(
                     SettingsSection("Приложение", R.drawable.ic_settings_app) {
                         SettingSwitch("Уведомлять о смене точки", notifyPointSwitch, change = onNotifyPointSwitch)
                         if (pushConfigured) SettingSwitch("Пуши Wisp", pushEnabled, !pushBusy, togglePush)
+                        val ratings = remember { PointRatings(context) }
+                        var history by remember { mutableStateOf(false) }
+                        SettingsDisclosure("Smart Engine · последние переключения", history) { history = !history }
+                        if (history) {
+                            ratings.switches().ifEmpty { listOf("Переключений пока нет") }.forEach { Hint(it) }
+                            SettingsAction("Сбросить статистику всех сетей") {
+                                ratings.reset()
+                                history = false
+                            }
+                        }
                         SettingsAction("Уведомления Android", notificationSettings)
                         SettingsDisclosure("Виджеты и плитка", widgets) { widgets = !widgets }
                         if (widgets) {

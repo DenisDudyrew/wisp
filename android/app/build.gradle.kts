@@ -79,7 +79,7 @@ android {
         applicationId = "com.denisdudyrew.wisp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
+        versionCode = 12
         versionName = rootProject.file("../Version.xcconfig").readText().substringAfter('=').trim()
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

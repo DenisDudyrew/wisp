@@ -49,16 +49,16 @@ internal object RussianLists {
         }
     }
 
-    private fun download(path: String): String {
+    private suspend fun download(path: String): String {
         val url = URL("https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/$path.json")
         val connection = url.openConnection() as HttpsURLConnection
-        try {
+        return connection.execute {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 4000
             connection.readTimeout = 4000
             check(connection.responseCode == 200)
             val deadline = android.os.SystemClock.elapsedRealtime() + 8000
-            return connection.inputStream.use { input ->
+            connection.inputStream.use { input ->
                 val data = ByteArray(LIMIT + 1)
                 var size = 0
                 while (true) {
@@ -70,8 +70,6 @@ internal object RussianLists {
                 }
                 String(data, 0, size, Charsets.UTF_8)
             }
-        } finally {
-            connection.disconnect()
         }
     }
 }

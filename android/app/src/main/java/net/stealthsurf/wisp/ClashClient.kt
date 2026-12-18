@@ -1,7 +1,10 @@
 package net.stealthsurf.wisp
 
 import android.net.Network
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.isActive
 import org.json.JSONObject
 import org.json.JSONException
@@ -37,7 +40,7 @@ internal class ClashClient(private val port: Int, private val secret: String) {
     private fun segment(value: String) = URLEncoder.encode(value, "UTF-8")
 
     fun select(tag: String): Boolean {
-        val request = connection("proxies/wisp-ranked")
+        val request = connection("proxies/wisp-ranked", 1000)
         return try {
             request.requestMethod = "PUT"
             request.doOutput = true
@@ -56,60 +59,69 @@ internal class ClashClient(private val port: Int, private val secret: String) {
         for (url in probes) {
             if (!currentCoroutineContext().isActive) return PointProbe.Unavailable
             val request = connection("proxies/${segment(tag)}/delay?timeout=2400&url=${segment(url.toString())}")
-            try {
-                when (request.responseCode) {
-                    200 -> {
-                        val delay = request.inputStream.bufferedReader().use { JSONObject(it.readText()).optInt("delay") }
-                        if (delay > 0) return PointProbe.Reachable(delay)
-                        uncertain = true
+            val result = try {
+                request.execute {
+                    when (request.responseCode) {
+                        200 -> {
+                            val delay = request.inputStream.bufferedReader().use { JSONObject(it.readText()).optInt("delay") }
+                            if (delay > 0) PointProbe.Reachable(delay) else PointProbe.Unavailable
+                        }
+                        503, 504 -> PointProbe.Failed
+                        else -> PointProbe.Unavailable
                     }
-                    503, 504 -> Unit
-                    401, 403, 404 -> return PointProbe.Unavailable
-                    else -> uncertain = true
                 }
             } catch (_: IOException) {
-                uncertain = true
+                PointProbe.Unavailable
             } catch (_: JSONException) {
-                uncertain = true
-            } finally {
-                request.disconnect()
+                PointProbe.Unavailable
             }
+            if (result is PointProbe.Reachable) return result
+            if (result == PointProbe.Unavailable) uncertain = true
         }
         return if (uncertain) PointProbe.Unavailable else PointProbe.Failed
     }
 
-    fun verifiedDelay(network: Network): Int? {
-        for (url in probes) {
-            val request = network.openConnection(url, Proxy.NO_PROXY) as HttpURLConnection
-            try {
-                request.connectTimeout = 2_500
-                request.readTimeout = 2_500
-                request.instanceFollowRedirects = false
-                request.useCaches = false
-                request.setRequestProperty("Connection", "close")
-                var response: Int
-                val elapsed = measureTimeMillis { response = request.responseCode }
-                if (response == 204) return elapsed.coerceAtLeast(1).toInt()
-            } catch (_: java.io.IOException) {
-                continue
-            } finally {
-                request.disconnect()
+    suspend fun verifiedDelay(network: Network): Int? = withTimeoutOrNull(3200L) {
+        // Stagger the backup request so a fast primary costs one probe.
+        val answers = kotlinx.coroutines.channels.Channel<Int?>(probes.size)
+        val jobs = probes.mapIndexed { index, url ->
+            launch {
+                if (index > 0) delay(400)
+                val result = try {
+                    val request = network.openConnection(url, Proxy.NO_PROXY) as HttpURLConnection
+                    request.execute {
+                        request.connectTimeout = 2500
+                        request.readTimeout = 2500
+                        request.instanceFollowRedirects = false
+                        request.useCaches = false
+                        request.setRequestProperty("Connection", "close")
+                        var response: Int
+                        val elapsed = measureTimeMillis { response = request.responseCode }
+                        if (response == 204) elapsed.coerceAtLeast(1).toInt() else null
+                    }
+                } catch (_: IOException) { null }
+                answers.send(result)
             }
         }
-        return null
+        try {
+            repeat(jobs.size) {
+                answers.receive()?.let { return@withTimeoutOrNull it }
+            }
+            null
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
     }
 
     suspend fun readTraffic(receive: (up: Long, down: Long) -> Unit) {
         val request = connection("traffic", 4_000)
-        try {
+        request.execute { active ->
             request.inputStream.bufferedReader().use { stream ->
-                while (currentCoroutineContext().isActive) {
+                while (active()) {
                     val stats = JSONObject(stream.readLine() ?: break)
-                    receive(stats.optLong("up"), stats.optLong("down"))
+                    if (active()) receive(stats.optLong("up"), stats.optLong("down"))
                 }
             }
-        } finally {
-            request.disconnect()
         }
     }
 }

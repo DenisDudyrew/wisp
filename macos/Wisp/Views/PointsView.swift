@@ -185,14 +185,6 @@ struct PointsView: View {
             if let warning = state.selectionWarning {
                 Text(warning).font(.caption).foregroundStyle(Lime.amb).padding(8)
             }
-            if let message = state.importError ?? state.importWarning {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(state.importError == nil ? Lime.amb : Color(hex: 0xF0B2A9))
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Lime.panel)
-            }
             addButton
             if !narrow { WispSignature() }
         }
@@ -363,9 +355,9 @@ struct PointsView: View {
 
     private var modeHint: String {
         switch state.smartMode {
-        case .auto: "Режим «Авто»: Wisp ищет рабочую точку по локальному рейтингу."
-        case .speed: "Режим «Скорость»: Wisp чаще проверяет трафик активной точки."
-        case .stability: "Режим «Стабильность»: Wisp реже проверяет трафик активной точки."
+        case .auto: "Режим «Авто»: баланс задержки и надёжности."
+        case .speed: "Режим «Скорость»: приоритет низкой задержки."
+        case .stability: "Режим «Стабильность»: приоритет долгих сессий без сбоев."
         case .manual: "Режим «Вручную»: используется только выбранная точка."
         }
     }
@@ -577,8 +569,13 @@ private struct ModeSegmented: View {
 private struct PointRow: View {
     @EnvironmentObject private var state: AppState
     @State private var showActions = false
+    @AppStorage("autoPreferred") private var preferred = ""
     private var tag: String { config.outboundTag }
     @ViewBuilder private var actions: some View {
+        Button(preferred == tag ? "Убрать предпочтение в Авто" : "Предпочитать в режиме Авто") {
+            preferred = preferred == tag ? "" : tag
+            if preferred == tag { state.showToast("Авто начнёт с этой точки. При сбое выберет другую.") }
+        }
         Button("Подключиться вручную") { Task { await state.connectManually(config.id) } }
         Button(state.favorites.contains(tag) ? "Убрать из избранного" : "В избранное") {
             if !state.favorites.insert(tag).inserted { state.favorites.remove(tag) }
@@ -661,6 +658,9 @@ private struct PointRow: View {
                     if expanded {
                         Text("\(host):\(String(config.port)) · \(transport)")
                             .font(.caption).foregroundStyle(Lime.textMuted)
+                        if let summary = QualityHistoryStore.shared.summary(tag) { Text(summary) }
+                        if preferred == tag { Text("Предпочтительная точка в Авто") }
+                        if isActive { Text(state.choiceReason) }
                         Text(checkedAt.map { "Замер: \($0.formatted())" } ?? "Нет замера")
                             .font(.caption2).foregroundStyle(Lime.textFaint)
                     }
@@ -809,10 +809,8 @@ private struct SubscriptionProviderCard: View {
     }
 
     var body: some View {
-        let warning = [subscription.lastFailure, subscription.importWarning].compactMap { $0 }
-            .filter { !$0.isEmpty }.joined(separator: "\n")
         let announcement = subscription.announce?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let notice: String? = !warning.isEmpty ? warning : (collapsed || announcement.isEmpty ? nil : announcement)
+        let notice: String? = (collapsed || announcement.isEmpty ? nil : announcement)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Button(action: onToggle) {
@@ -847,12 +845,8 @@ private struct SubscriptionProviderCard: View {
             }
             if let notice {
                 Text(notice)
-                    .font(.caption).foregroundStyle(warning.isEmpty ? Lime.chipText : Lime.amb)
+                    .font(.caption).foregroundStyle(Lime.chipText)
                     .lineLimit(visible ? nil : 2).fixedSize(horizontal: false, vertical: true)
-            }
-            if visible && !warning.isEmpty && !announcement.isEmpty {
-                Text(announcement).font(.caption).foregroundStyle(Lime.chipText)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             if visible {
                 HStack(spacing: 12) {

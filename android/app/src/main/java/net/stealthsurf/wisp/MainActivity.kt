@@ -229,7 +229,9 @@ private fun WispScreen() {
         refreshingSubscriptions = targets.map { it.id }.toSet()
         try {
             val success = SubscriptionUpdates.refresh(app, targets)
-            if (announce) message = when (success) {
+            val issues = SubscriptionUpdates.load(app).subscriptions.filter { source -> targets.any { it.id == source.id } }
+                .mapNotNull { it.lastFailure ?: it.importWarning }.joinToString("\n")
+            if (announce) message = issues.takeIf { it.isNotBlank() } ?: when (success) {
                 0 -> "Подписки не обновились. Сохранённые точки доступны"
                 targets.size -> "Подписки обновлены"
                 else -> "Обновлены подписки: $success из ${targets.size}"
@@ -331,11 +333,21 @@ private fun WispScreen() {
     val canToggle = (!loading && profiles.points.isNotEmpty() && (mode != "manual" || selectedId != null) || vpn.status.running) && vpn.status != VpnStatus.STOPPING
     val canChange = !loading && !busy && vpn.status != VpnStatus.STARTING && vpn.status != VpnStatus.STOPPING
     val buttonLabel = if (vpn.status.running) "Отключить VPN" else "Подключить VPN"
-    val pings = if (vpn.status.running) vpn.pings else offlinePings
+    // Keep the most recent result, including a failed probe, across tunnel restarts.
+    LaunchedEffect(vpn.measuredAt) {
+        val newer = vpn.measuredAt.filter { (id, time) -> time > (offlineTimes[id] ?: 0L) }
+        if (newer.isNotEmpty()) {
+            offlinePings = offlinePings + newer.keys.associateWith { vpn.pings[it] }
+            offlineTimes = offlineTimes + newer
+        }
+    }
+    val pings = offlinePings
     val probeProgress = if (vpn.status.running) vpn.probeProgress else offlineProgress
     val query = searchText.trim()
     var filters by rememberSaveable(stateSaver = PointFilters.saver) { mutableStateOf(PointFilters()) }
     var filterDialog by remember { mutableStateOf(false) }
+    var preferred by remember { mutableStateOf(preferences.getString("autoPreferred", null)) }
+    val ratings = remember { PointRatings(app) }
     var favorites by remember { mutableStateOf(preferences.getStringSet("favorites", emptySet()).orEmpty().toSet()) }
     var pinned by remember { mutableStateOf(preferences.getStringSet("pinned", emptySet()).orEmpty().toSet()) }
     // Keep names saved in earlier builds.
@@ -343,7 +355,7 @@ private fun WispScreen() {
         profiles.subscriptions.associate { it.id to preferences.getString("alias-" + it.id, null) }
     }
     val recent = remember(vpn.status, vpn.point?.id) { preferences.getString("recent", "").orEmpty().split(',') }
-    val times = if (vpn.status.running) vpn.measuredAt else offlineTimes
+    val times = offlineTimes
     val searching = query.isNotEmpty() || filters.active
     val groups = remember(profiles, sort, pings, query, filters, favorites, pinned, recent, times, aliases) {
         val byName = compareBy<ConfigInfo> { it.name.lowercase(Locale.getDefault()) }.thenBy { it.id }
@@ -568,6 +580,14 @@ private fun WispScreen() {
                                             PointRow(
                                                 point, active, selected, checking, canChange, pings[point.id],
                                                 measuredAt = times[point.id],
+                                                preferred = preferred == point.id,
+                                                summary = { ratings.summary(point.id) },
+                                                reason = vpn.choiceReason ?: modeHint(mode),
+                                                prefer = {
+                                                    preferred = point.id.takeUnless { preferred == it }
+                                                    preferences.edit { putString("autoPreferred", preferred) }
+                                                    if (preferred != null) message = "Авто начнёт с этой точки. При сбое выберет другую."
+                                                },
                                                 automatic = mode != "manual",
                                                 favorite = point.id in favorites,
                                                 pinned = point.id in pinned,
@@ -644,7 +664,13 @@ private fun WispScreen() {
                             val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
                             if (!text.isNullOrBlank()) importText = text.toString()
                         }, enabled = !busy) { Text("Вставить") }
-                        importError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        importError?.let { error ->
+                            Snackbar(containerColor = Lime.toast, contentColor = Lime.text) { Text(error) }
+                            LaunchedEffect(error) {
+                                kotlinx.coroutines.delay(6000)
+                                importError = null
+                            }
+                        }
                         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 },
@@ -778,6 +804,7 @@ private fun vpnButtonColors(connected: Boolean): ButtonColors {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModePicker(
     mode: String,
@@ -799,10 +826,14 @@ private fun ModePicker(
                 WispIcon(Glyph.DOWN, Lime.acid, Modifier.padding(start = 8.dp).size(14.dp))
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        if (expanded) ModalBottomSheet(onDismissRequest = { expanded = false }) {
             modes.forEach { (value, label) ->
-                DropdownMenuItem(text = { Text(if (mode == value) "✓ $label" else label) },
-                    onClick = { expanded = false; changeMode(value) })
+                DropdownMenuItem(text = {
+                    Column {
+                        Text(if (mode == value) "✓ $label" else label)
+                        Text(modeHint(value), style = MaterialTheme.typography.bodySmall)
+                    }
+                }, onClick = { expanded = false; changeMode(value) })
             }
         }
     }

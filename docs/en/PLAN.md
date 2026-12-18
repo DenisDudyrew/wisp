@@ -79,20 +79,21 @@ Implemented in macOS test build 103 and Android test build 9. Retest filter high
 Acceptance requires predictable IPv4, IPv6 and DNS routing for each rule.
 
 <a id="v120"></a>
-## 1.2.0 · Smart Engine 2.0 and diagnostics
+## 1.2.0 · Smart Engine 2.0
 
-Today the automatic modes share a ranking. [Current check intervals](ARCHITECTURE.md#smart-engine) differ. Auto should balance latency and reliability, Speed should favor low latency and measured throughput, Stability should favor long sessions and fewer switches, and Manual should keep a single chosen server.
+The engine uses up to 64 checks per server and network from the last seven days. Older results lose weight exponentially over a two-day time scale. Missing metrics are skipped. The previous rating breaks ties.
 
-- [ ] Keep local per-network history and reduce the weight of older samples. Compare the proposed model with today's 1–5 rating.
-- [ ] Start testing with 30% successful connections, 25% session stability, 20% latency, 15% selected service availability and 10% jitter. Redistribute missing weights. A network-wide outage should not penalize every server.
-- [ ] Preserve the active route during background checks. A single 10 ms advantage should not interrupt a working session.
-- [ ] Add on-demand internet, DNS and service tests for YouTube, Telegram, Instagram and ChatGPT. Report the failing stage and timing. Test YouTube home page and direct video playback separately.
-- [ ] Preview sanitized diagnostics before copying. Include OS and Wisp versions, helper and tunnel state, probes, failures and switching reasons. Exclude server addresses, UUIDs, keys, tokens and subscription URLs.
-- [ ] Add an Android mode sheet and Mac tooltips, a preferred Auto server separate from favorites, and stability details only when enough history exists.
-- [ ] On macOS and Android, move subscription import and update errors and warnings from subscription cards into pop-up notifications styled like “Subscription updated”. For skipped servers, keep the reason, count and line numbers.
-- [ ] On macOS and Android, keep the last measured latency visible next to each server until the next manual or automatic check returns a result. The value should stay visible after five seconds and while a new check is running.
+| Mode | Success | Session duration | Latency | Jitter |
+| --- | ---: | ---: | ---: | ---: |
+| Auto | 30 | 25 | 20 | 10 |
+| Speed | 20 | 5 | 65 | 10 |
+| Stability | 40 | 40 | 5 | 15 |
 
-A single site's failure must be distinguishable from a tunnel failure. Additional service probes default to off.
+- [x] Preserve a working route. Manual uses only the selected server. A confirmed failure lowers priority for five minutes, even for the preferred Auto server. An outage affecting every server leaves scores intact.
+- [x] Add an Android mode sheet, Mac hints, a preferred Auto server independent of favorites, the selection reason and the success rate after five checks.
+- [x] Retain the last ping across checks, show the last five switches and allow resetting statistics. Skip scheduled full scans on metered Android networks.
+- [x] Move subscription warnings out of provider cards and show import and update feedback in pop-ups.
+- [ ] Compare recovery time, connection time and unwanted switches against 1.1.0 on real networks. Check error messages and skipped line numbers on both platforms.
 
 ## After 1.2.0 · TikTok video
 

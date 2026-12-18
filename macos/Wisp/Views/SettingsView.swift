@@ -116,6 +116,16 @@ struct SettingsView: View {
                     connection
                     security
                     section("Приложение", "app") {
+                        DisclosureGroup("Smart Engine · последние переключения") {
+                            if state.switches.isEmpty { Text("Переключений пока нет") }
+                            ForEach(Array(state.switches.enumerated()), id: \.offset) { item in Text(item.element).font(.caption) }
+                            Button("Сбросить статистику всех сетей") {
+                                QualityHistoryStore.shared.reset()
+                                state.switches = []
+                                UserDefaults.standard.removeObject(forKey: "smartSwitches")
+                                state.showToast("Статистика сброшена")
+                            }
+                        }
                         Toggle("Уведомлять о смене точки", isOn: $state.failoverNotifications)
                     }
                     section("Поддержка", "questionmark.circle") {
