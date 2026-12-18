@@ -208,10 +208,20 @@ enum ClashMonitorFailoverTests {
             precondition(phases == [.preparing, .candidate(tag: "a", index: 1, total: 3, retrying: false),
                                     .candidate(tag: "a", index: 1, total: 3, retrying: true),
                                     .candidate(tag: "b", index: 2, total: 3, retrying: false)])
-            precondition(history.ordered(["a", "b", "c"], on: "wifi") == ["c", "b", "a"])
+            precondition(history.ordered(["a", "b", "c"], on: "wifi") == ["b", "c", "a"])
+            for _ in 0..<6 {
+                history.record("fast", outcome: .reachable, ping: 20, seconds: 10, on: "test")
+                history.record("steady", outcome: .reachable, ping: 150, seconds: 800, on: "test")
+            }
+            let pair = ["steady", "fast"]
+            precondition(history.ordered(pair, on: "test", mode: "speed").first == "fast")
+            precondition(history.ordered(pair, on: "test", mode: "stability").first == "steady")
+            precondition(history.ordered(pair, on: "test", preferred: "fast").first == "fast")
+            history.confirmFailures(["fast"], except: "steady", on: "test")
+            precondition(history.ordered(pair, on: "test", preferred: "fast").first == "steady")
             precondition(history.ordered(["a", "b", "c"], on: "mobile") == ["a", "b", "c"])
             let reloaded = QualityHistoryStore(directory: directory)
-            precondition(reloaded.ordered(["a", "b", "c"], on: "wifi") == ["c", "b", "a"])
+            precondition(reloaded.ordered(["a", "b", "c"], on: "wifi") == ["b", "c", "a"])
             precondition(rating("a", on: "wifi", in: directory) == 4)
         }
     }

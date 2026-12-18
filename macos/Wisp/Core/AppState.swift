@@ -35,7 +35,7 @@ final class AppState: ObservableObject {
             SharedConfig.sharedDefaults.set(selectedId, forKey: SharedConfig.DefaultsKey.selectedConfigId)
         }
     }
-    @Published var importError: String?
+    @Published var importError: String? { didSet { if let importError { showToast(importError) } } }
     @Published private(set) var importWarning: String?
     @Published private(set) var toastMessage: String?
     @Published private(set) var isRefreshingSubscriptions = false
@@ -153,6 +153,9 @@ final class AppState: ObservableObject {
     private var monitoredToken: String?
     private var lastActiveTag: String?
 
+    @Published var switches = UserDefaults.standard.stringArray(forKey: "smartSwitches") ?? []
+    @Published var choiceReason = ""
+
     private func noteActivePoint(_ tag: String?) {
         guard let tag else { return }
         if recent.first != tag {
@@ -160,8 +163,14 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(recent, forKey: "recent")
         }
         defer { lastActiveTag = tag }
-        guard failoverNotifications, let previous = lastActiveTag, previous != tag else { return }
+        guard lastActiveTag != tag else { return }
+        choiceReason = engine.reason
+        guard let previous = lastActiveTag else { return }
         let name = configs.first { $0.outboundTag == tag }?.name ?? "другую точку"
+        let from = configs.first { $0.outboundTag == previous }?.name ?? "—"
+        switches = Array((["\(Date().formatted()) · \(from) → \(name)"] + switches).prefix(5))
+        UserDefaults.standard.set(switches, forKey: "smartSwitches")
+        guard failoverNotifications else { return }
         showToast("Переключились на \(name)")
     }
 
@@ -172,6 +181,10 @@ final class AppState: ObservableObject {
         healthTask?.cancel()
         healthTask = nil
         engine.reset()
+        for (tag, date) in stats.checkedAt where date >= (measuredAt[tag] ?? .distantPast) {
+            measuredAt[tag] = date
+            measuredPings[tag] = stats.delays[tag]
+        }
         stats.stop()
         lastActiveTag = nil
         monitoredToken = token
@@ -193,7 +206,7 @@ final class AppState: ObservableObject {
                 Task { await self.synchronizeProfiles() }
                 return
             }
-            await engine.run(token: token, interval: interval, keepCurrent: keepCurrent) { [weak self] healthy in
+            await engine.run(token: token, interval: interval, keepCurrent: keepCurrent, mode: mode.rawValue) { [weak self] healthy in
                 guard let self, self.monitoredToken == token else { return }
                 self.vpn.reportHealth(healthy, for: token)
                 if healthy { self.noteActivePoint(self.stats.activeTag) }
@@ -204,14 +217,12 @@ final class AppState: ObservableObject {
     @Published private var measuredPings: [String: Int] = [:]
     @Published private var measuredAt: [String: Date] = [:]
     func checkedAt(_ tag: String) -> Date? {
-        let local = pingToken == vpn.clashAPIToken ? measuredAt[tag] : nil
+        let local = measuredAt[tag]
         return [local, stats.checkedAt[tag]].compactMap { $0 }.max()
     }
 
-    private var pingToken: String?
 
     var pings: [String: Int] {
-        guard pingToken == vpn.clashAPIToken, !connectionIsChanging else { return stats.delays }
         var values = measuredPings
         for (tag, date) in stats.checkedAt where date >= (measuredAt[tag] ?? .distantPast) {
             values[tag] = stats.delays[tag]
@@ -252,11 +263,9 @@ final class AppState: ObservableObject {
             guard let route = await stats.route(), !route.isLegacyAutomatic,
                   token == vpn.clashAPIToken, canMeasurePings else { return }
         }
-        if pingToken != token {
-            pingToken = token
-            measuredPings = [:]
-            measuredAt = [:]
-        }
+        let scanNetwork = token == nil ? nil : QualityHistoryStore.networkKey()
+        var delays = [String: Int]()
+        var failed = Set<String>()
         var seen = Set<String>()
         let points = configs.filter { seen.insert($0.outboundTag).inserted }
         let parallelism = token == nil ? 8 : 2
@@ -281,13 +290,22 @@ final class AppState: ObservableObject {
                         return
                     }
                     switch result {
-                    case .reachable(let delay): measuredPings[tag] = delay
-                    case .failed: measuredPings[tag] = nil
+                    case .reachable(let delay):
+                        measuredPings[tag] = delay
+                        delays[tag] = delay
+                    case .failed:
+                        measuredPings[tag] = nil
+                        failed.insert(tag)
                     case .unavailable: continue
                     }
                     measuredAt[tag] = Date()
                 }
             }
+        }
+        if let scanNetwork, !Task.isCancelled, token == vpn.clashAPIToken,
+           scanNetwork == QualityHistoryStore.networkKey() {
+            QualityHistoryStore.shared.recordBackgroundCheck(reachable: Set(delays.keys), failed: failed,
+                                                             delays: delays, on: scanNetwork)
         }
     }
 
@@ -329,7 +347,7 @@ final class AppState: ObservableObject {
             }
             importError = nil
             importWarning = warning
-            showToast(addedCount > 0 ? "Добавлено точек: \(addedCount)" : "Эти точки уже в списке")
+            showToast(warning ?? (addedCount > 0 ? "Добавлено точек: \(addedCount)" : "Эти точки уже в списке"))
             return true
         } catch {
             importError = error.localizedDescription
@@ -358,7 +376,7 @@ final class AppState: ObservableObject {
                 return false
             }
             importError = nil
-            showToast(isUpdate ? "Подписка обновлена · точек: \(count)" : "Добавлено точек: \(count)")
+            showToast(subscription.importWarning ?? (isUpdate ? "Подписка обновлена · точек: \(count)" : "Добавлено точек: \(count)"))
             return true
         } catch is CancellationError {
             return false
@@ -378,10 +396,10 @@ final class AppState: ObservableObject {
         isRefreshingSubscriptions = true
         defer { isRefreshingSubscriptions = false }
         do {
-            _ = try await ConfigStore.shared.refreshSubscription(url: subscription.url, existingOnly: true)
+            let updated = try await ConfigStore.shared.refreshSubscription(url: subscription.url, existingOnly: true)
             reload()
             importError = nil
-            showToast("Подписка «\(subscription.name)» обновлена")
+            showToast(updated.importWarning ?? "Подписка «\(subscription.name)» обновлена")
         } catch {
             if subscriptions.contains(where: { $0.id == subscription.id }) {
                 ConfigStore.shared.recordFailure(id: subscription.id, reason: error.localizedDescription)
@@ -402,7 +420,8 @@ final class AppState: ObservableObject {
         for source in sources {
             guard subscriptions.contains(where: { $0.id == source.id }) else { continue }
             do {
-                _ = try await ConfigStore.shared.refreshSubscription(url: source.url, existingOnly: true)
+                let updated = try await ConfigStore.shared.refreshSubscription(url: source.url, existingOnly: true)
+                if let warning = updated.importWarning { failures.append(warning) }
                 reload()
             } catch {
                 if subscriptions.contains(where: { $0.id == source.id }) {

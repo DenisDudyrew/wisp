@@ -48,9 +48,10 @@ final class SmartEngine: ObservableObject {
         self.now = now
     }
 
+    private(set) var reason = ""
     func reset() { phase = nil }
 
-    func run(token: String, interval: Duration, keepCurrent: Bool = false, onHealth: (Bool) -> Void) async {
+    func run(token: String, interval: Duration, keepCurrent: Bool = false, mode: String = "auto", onHealth: (Bool) -> Void) async {
         let session = QualityHistoryStore.opaqueKey(token)
         var network = networkKey()
         var pass: Pass?
@@ -91,7 +92,7 @@ final class SmartEngine: ObservableObject {
 
             let ranked = !route.selectable.isEmpty
             if pass == nil, ranked {
-                var tags = history.ordered(route.selectable, on: network)
+                var tags = history.ordered(route.selectable, on: network, mode: mode, preferred: UserDefaults.standard.string(forKey: "autoPreferred"))
                 if resumeCurrent, let index = tags.firstIndex(of: route.active) {
                     tags.remove(at: index)
                     tags.insert(route.active, at: 0)
@@ -150,15 +151,25 @@ final class SmartEngine: ObservableObject {
                 guard network == networkKey() else { continue }
             }
 
-            if case .reachable = result {
+            if case .reachable(let ping) = result {
                 let now = ContinuousClock.now
                 if let network {
-                    history.record(tag, outcome: .reachable, on: network)
+                    history.record(tag, outcome: .reachable, ping: ping,
+                                   seconds: working.map { Int($0.since.duration(to: now).components.seconds) }, on: network)
                     // Another point working on this same network is evidence for the failed outbounds.
                     history.confirmFailures(pass?.failed ?? [], except: tag, on: network)
                 }
                 pass?.failed.removeAll()
                 if working == nil {
+                    switch mode {
+                    case "manual": reason = "Выбрана вручную"
+                    case "speed": reason = "Скорость · приоритет низкого пинга"
+                    case "stability": reason = "Стабильность · приоритет долгих сессий"
+                    default: reason = tag == UserDefaults.standard.string(forKey: "autoPreferred")
+                        ? "Авто · предпочтительная точка" : "Авто · баланс пинга и надёжности"
+                    }
+                    if (pass?.next ?? 0) > 1 { reason += " · после повторной проверки других точек" }
+                    reason += " · при выборе \(ping) мс"
                     working = WorkingPoint(tag: tag, since: now)
                 } else {
                     working?.successes += 1
@@ -194,7 +205,7 @@ final class SmartEngine: ObservableObject {
             } else if wasWorking, ranked {
                 onHealth(false)
                 // Include changes to the rating made since the last search.
-                pass = Pass(tags: history.ordered(route.selectable.filter { $0 != tag }, on: network))
+                pass = Pass(tags: history.ordered(route.selectable.filter { $0 != tag }, on: network, mode: mode, preferred: UserDefaults.standard.string(forKey: "autoPreferred")))
             }
             if result == .failed {
                 if let network { history.record(tag, outcome: .inconclusive, on: network) }
@@ -211,6 +222,7 @@ final class SmartEngine: ObservableObject {
     private func checkPoints(_ points: [String], on network: String, token: String) async {
         let tags = Set(points).sorted()
         let parallelism = 4
+        var delays = [String: Int]()
         var reachable = Set<String>()
         var failed = Set<String>()
         for start in stride(from: 0, to: tags.count, by: parallelism) {
@@ -226,7 +238,7 @@ final class SmartEngine: ObservableObject {
                     }
                     stats.recordBackgroundProbe(result, for: tag)
                     switch result {
-                    case .reachable: reachable.insert(tag)
+                    case .reachable(let ping): reachable.insert(tag); delays[tag] = ping
                     case .failed: failed.insert(tag)
                     case .unavailable: break
                     }
@@ -234,7 +246,7 @@ final class SmartEngine: ObservableObject {
             }
         }
         guard isBackgroundCheckCurrent(on: network, token: token) else { return }
-        history.recordBackgroundCheck(reachable: reachable, failed: failed, on: network)
+        history.recordBackgroundCheck(reachable: reachable, failed: failed, delays: delays, on: network)
     }
 
     private func checkPoint(_ tag: String, on network: String, token: String) async -> ClashMonitor.Probe {

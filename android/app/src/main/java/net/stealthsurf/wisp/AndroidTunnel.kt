@@ -35,6 +35,12 @@ internal class AndroidTunnel(
             } == true
     }
 
+    // A validated connection can return with the same network key after a radio outage.
+    val linkChanges = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    fun isMetered() = underlying?.let { connectivity.getNetworkCapabilities(it) }
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
+
     fun networkKey(): String? {
         val network = underlying ?: return null
         val link = connectivity.getLinkProperties(network) ?: return null
@@ -99,6 +105,7 @@ internal class AndroidTunnel(
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
         val handler = Handler(Looper.getMainLooper())
+        var lastLink: Triple<Network?, String?, Boolean>? = null
         fun update(preferred: Network? = null, lost: Network? = null) {
             if (callback == null) return
             val candidates = physicalNetworks().filter { it != lost }
@@ -118,7 +125,12 @@ internal class AndroidTunnel(
             val index = if (name.isBlank()) -1 else JavaNetworkInterface.getByName(name)?.index ?: -1
             val caps = chosen?.let(connectivity::getNetworkCapabilities)
             val metered = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
+            val link = Triple(chosen, networkKey(), caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
             listener.updateDefaultInterface(name, index, metered, false)
+            if (lastLink != link) {
+                lastLink = link
+                linkChanges.value++
+            }
         }
 
         val request = NetworkRequest.Builder()
