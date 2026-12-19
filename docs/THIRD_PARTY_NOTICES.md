@@ -13,3 +13,5 @@ The macOS app also includes a generated inventory of Rust crate licenses for the
 ## Android
 
 The Android build embeds libbox from the same pinned sing-box revision. See the [libbox build script](../scripts/build-android-libbox.sh) for build flags and the [Android guide](../android/README.md) for toolchain details. The APK includes the Wisp and sing-box license texts in `assets/licenses/`.
+
+Android uses [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3/core) for offline QR decoding. Copyright ZXing authors. Licensed under the Apache License 2.0, included in the APK at `assets/licenses/zxing.txt`.

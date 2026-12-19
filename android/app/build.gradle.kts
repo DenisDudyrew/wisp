@@ -79,14 +79,14 @@ android {
         applicationId = "com.denisdudyrew.wisp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
+        versionCode = 22
         versionName = rootProject.file("../Version.xcconfig").readText().substringAfter('=').trim()
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     sourceSets["main"].java.srcDir(generatedKotlin)
     sourceSets["main"].jniLibs.srcDir(rustJniLibs)
     sourceSets["main"].assets.srcDir(licenseAssets)
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -100,6 +100,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.3@jar")
     implementation(files(singBoxAar).builtBy(buildSingBox))
     implementation("androidx.activity:activity-compose:1.12.0")
     implementation("androidx.compose.material3:material3:1.4.0")

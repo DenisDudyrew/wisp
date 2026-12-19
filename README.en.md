@@ -18,10 +18,12 @@ Open the [latest Wisp release](https://github.com/DenisDudyrew/wisp/releases/lat
 ## Connect for the first time
 
 1. Copy your server link or subscription URL from your provider.
-2. Open Wisp and select **Добавить точку или подписку** (Add a server or subscription). In Wisp, a “точка” is a server.
-3. Paste the link and confirm. If your subscription includes multiple servers, they’ll appear in the list.
+2. Select **Вставить из буфера** (Paste from clipboard) on the welcome screen or enter the link manually. On Android you can also photograph a QR code or choose an image from your gallery.
+3. If the import dialog opens, review the link and select **Добавить** (Add). Servers will appear in the list of points.
 4. Leave **Авто** (Auto) selected and press the power button. Approve the system VPN prompt if it appears.
 5. Wait for **Подключено** (Connected). Press the power button again to disconnect.
+
+Wisp checks GitHub for updates at launch once a day. To check manually, open **Настройки → О приложении → Проверить обновления** (Settings → About → Check for updates). You control the download and installation.
 
 ## Choose a mode
 

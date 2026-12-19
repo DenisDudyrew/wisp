@@ -187,6 +187,7 @@ private fun apps(context: Context): List<InstalledApp> {
 
 @Composable
 internal fun SettingsScreen(
+    updates: UpdateState,
     running: Boolean,
     pushConfigured: Boolean,
     pushEnabled: Boolean,
@@ -379,6 +380,11 @@ internal fun SettingsScreen(
                             }
                             SettingsAction("Добавить плитку в шторку", addTile)
                         }
+                    }
+                }
+                item {
+                    SettingsSection("О приложении", R.drawable.ic_settings_support) {
+                        AboutUpdates(updates)
                     }
                 }
                 item {
