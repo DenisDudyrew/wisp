@@ -327,6 +327,10 @@ final class AppState: ObservableObject {
             return false
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            importError = "Скопируй ссылку у VPN-провайдера и повтори вставку."
+            return false
+        }
         if !trimmed.contains(where: \.isNewline), let url = URL(string: trimmed),
            url.scheme?.lowercased() == "https",
            url.host != nil {
@@ -352,7 +356,7 @@ final class AppState: ObservableObject {
             showToast(warning ?? (addedCount > 0 ? "Добавлено точек: \(addedCount)" : "Эти точки уже в списке"))
             return true
         } catch {
-            importError = error.localizedDescription
+            importError = error.localizedDescription + " Проверь, что ссылка скопирована полностью."
             return false
         }
     }

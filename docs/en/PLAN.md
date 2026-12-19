@@ -113,17 +113,31 @@ The engine uses up to 64 checks per server and network from the last seven days.
 
 - [x] Update the in-app version number to 1.3.5.
 - [x] Add a 1×1 VPN toggle, a 3×1 server and latency widget and a 2×2 VPN speed widget on Android.
-- [ ] Publish Wisp for macOS and Android with the tag `1.3.5`. Include provider-independent subscription import and fixes for the macOS background service.
+- [x] Publish Wisp for macOS and Android with the tag `v1.3.5`. Include provider-independent subscription import and fixes for the macOS background service.
 
 <a id="v140"></a>
-## 1.4.0 · updates, migration and onboarding
+## 1.4.0 · Updates and first launch
 
-- [ ] Compare the installed version with stable GitHub Releases. Show changes and let users choose when to download and install.
-- [ ] Export and restore modes and rules with an overwrite preview. Exclude secrets by default.
-- [ ] Add a welcome screen with explicit clipboard import, file import, Android QR scanning and subscription help.
-- [ ] Offer system, light, dark and AMOLED themes. Keep Lime as the default accent and offer Ocean, Lavender, Sunset and Mono. Add a motion preference. The update prompt should show changes and offer Download and Later.
+Keep Wisp’s visual identity consistent across macOS and Android with the signature Lime color `#D4F58A`.
 
-Acceptance requires migration without manually recreating rules.
+### Updates
+
+- [x] Check the latest stable GitHub release automatically and on demand. Show the version, build number, GitHub link and update check in About.
+- [x] Show the new version, brief release notes and Download and Later buttons. Select the right build for the device. Users initiate both download and installation.
+- [x] Show What’s New once after each update.
+
+### First launch
+
+- [x] When the server list is empty, show one welcome screen with Paste from Clipboard as the primary action, manual link entry and a “What is a subscription?” guide. Read the clipboard only on request.
+- [x] On Android, scan QR codes with the camera or from gallery images.
+- [x] Explain import errors and suggest a next step. Respect the system’s reduced motion setting.
+
+### Stability checks carried over from 1.3.0
+
+- [ ] Test recovery after Mac sleep, Wi-Fi → LTE → Wi-Fi transitions and long sessions on unstable networks.
+- [ ] Measure Android battery and data usage over 24 hours. Time connections and scans with real subscriptions containing at least 300 servers.
+
+**Ready when** new users on both platforms can import a subscription and connect without help, existing users can find and download the correct update, stability results are recorded and regressions are fixed.
 
 <a id="v200"></a>
 ## 2.0.0 · Windows

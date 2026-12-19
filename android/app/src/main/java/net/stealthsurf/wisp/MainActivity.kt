@@ -90,6 +90,7 @@ private fun WispScreen() {
     val context = LocalContext.current
     val app = context.applicationContext
     val preferences = remember(app) { app.uiPreferences() }
+    val updates = remember { UpdateState() }
     val scope = rememberCoroutineScope()
     val vpn by WispVpnService.state.collectAsStateWithLifecycle()
     var profiles by remember { mutableStateOf(Profiles()) }
@@ -119,6 +120,19 @@ private fun WispScreen() {
     var pushBusy by remember { mutableStateOf(false) }
     var enablePushAfterPermission by remember { mutableStateOf(false) }
     val snackbars = remember { SnackbarHostState() }
+
+    val (camera, gallery) = qrActions { link, error ->
+        if (link != null) importText = link
+        importError = error
+        showImport = true
+    }
+    fun paste() {
+        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+        val value = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        importError = if (value.isNullOrBlank()) "Скопируй ссылку у VPN-провайдера и повтори вставку." else null
+        importText = value.orEmpty()
+        showImport = true
+    }
 
     fun setPointNotifications(enabled: Boolean) {
         notifyPointSwitch = enabled
@@ -194,7 +208,7 @@ private fun WispScreen() {
                 val report = imported.report
                 val reportWarning = report.skipped.importWarning()
                 if (report.configs.isEmpty()) {
-                    importError = reportWarning ?: "В источнике не найдено поддерживаемых точек"
+                    importError = (reportWarning ?: "Нет поддерживаемых точек.") + " Проверь формат подписки у провайдера."
                     return@launch
                 }
                 val updated = if (url == null) profiles.copy(standalone = (profiles.standalone + report.configs).distinctBy { it.id })
@@ -384,10 +398,12 @@ private fun WispScreen() {
 
     val listState = rememberLazyListState()
     MaterialTheme(colorScheme = Lime.scheme) {
+        UpdateDialogs(updates)
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (showSettings) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
                     SettingsScreen(
+                        updates,
                         vpn.status.running,
                         WispPush.configured(app), pushEnabled, pushBusy,
                         notifyPointSwitch = notifyPointSwitch,
@@ -417,13 +433,22 @@ private fun WispScreen() {
                     )
                     SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter))
                 }
+            } else if (!loading && storeError == null && profiles.points.isEmpty() && profiles.subscriptions.isEmpty()) {
+                WelcomeScreen(::paste, {
+                    importError = null
+                    importText = ""
+                    showImport = true
+                }, camera, gallery) { showSettings = true }
             } else BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
                 val narrow = maxWidth < 370.dp
                 val compactThreshold = with(LocalDensity.current) { 72.dp.roundToPx() }
                 val compact by remember(listState, compactThreshold) {
                     derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset >= compactThreshold }
                 }
-                val compactAlpha by animateFloatAsState(if (compact) 1f else 0f, label = "VPN header")
+                val targetAlpha = if (compact) 1f else 0f
+                val compactAlpha = if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    animateFloatAsState(targetAlpha, label = "VPN header").value
+                } else targetAlpha
                 val compactAction = Modifier.alpha(compactAlpha)
                     .then(if (compact) Modifier else Modifier.clearAndSetSemantics {})
 
@@ -651,20 +676,18 @@ private fun WispScreen() {
                 onDismissRequest = { if (!busy) showImport = false },
                 title = { Text("Добавить точки") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedTextField(
-                            importText, { importText = it },
+                            importText, { importText = it; importError = null },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Ссылка или список ссылок") },
                             minLines = 3,
                             maxLines = 6,
                             enabled = !busy,
                         )
-                        TextButton(onClick = {
-                            val clipboard = context.getSystemService(ClipboardManager::class.java)
-                            val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
-                            if (!text.isNullOrBlank()) importText = text.toString()
-                        }, enabled = !busy) { Text("Вставить") }
+                        TextButton(onClick = ::paste, enabled = !busy) { Text("Вставить из буфера") }
+                        TextButton(onClick = camera, enabled = !busy) { Text("Снять QR-код") }
+                        TextButton(onClick = gallery, enabled = !busy) { Text("QR-код из галереи") }
                         importError?.let { error ->
                             Snackbar(containerColor = Lime.toast, contentColor = Lime.text) { Text(error) }
                             LaunchedEffect(error) {
@@ -928,4 +951,26 @@ internal fun rate(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> String.format(Locale.getDefault(), "%.1f МБ/с", bytes / (1024.0 * 1024))
     bytes >= 1024 -> "${bytes / 1024} КБ/с"
     else -> "$bytes Б/с"
+}
+
+@Composable
+private fun WelcomeScreen(paste: () -> Unit, manual: () -> Unit, camera: () -> Unit,
+                          gallery: () -> Unit, settings: () -> Unit) {
+    var help by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text("Wisp", style = MaterialTheme.typography.displaySmall, color = Lime.acid, fontWeight = FontWeight.Bold)
+        Text("Добавь первую подписку", style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(top = 24.dp), textAlign = TextAlign.Center)
+        Text("Скопируй ссылку у VPN-провайдера или выбери QR-код.", Modifier.padding(vertical = 16.dp),
+            color = Lime.chipText, textAlign = TextAlign.Center)
+        Button(onClick = paste, modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()) { Text("Вставить из буфера") }
+        TextButton(onClick = manual) { Text("Ввести ссылку вручную") }
+        TextButton(onClick = camera) { Text("Снять QR-код") }
+        TextButton(onClick = gallery) { Text("QR-код из галереи") }
+        TextButton(onClick = { help = !help }) { Text("Что такое подписка?") }
+        if (help) Text("Это личная ссылка на список VPN-серверов. Её выдаёт провайдер в личном кабинете или боте. Wisp обновляет список автоматически. Не делись ссылкой с другими.",
+            textAlign = TextAlign.Center, color = Lime.chipText)
+        TextButton(onClick = settings) { Text("Настройки", color = Lime.textMuted) }
+    }
 }

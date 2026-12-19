@@ -161,25 +161,32 @@ struct PointsView: View {
             }
             ScrollView {
                 VStack(spacing: 0) {
-                    ConnectView(layout: .expanded, showsAction: !showCompactConnection, narrow: narrow, wide: wide)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showCompactConnection)
-                        .onGeometryChange(for: Bool.self) { geometry in
-                            geometry.frame(in: .named(ScrollSpace.points)).minY <= -42
-                        } action: { isScrolled in
-                            showCompactConnection = isScrolled
+                    if state.configs.isEmpty && state.subscriptions.isEmpty {
+                        OnboardingView {
+                            state.importError = nil
+                            showImport = true
                         }
-                    header
-                    if state.configs.isEmpty {
-                        emptyState
                     } else {
-                        modePicker
-                        if filtering {
-                            Button { resetFilters() } label: {
-                                Label([collection, country, transport, availability].filter { !$0.isEmpty }.joined(separator: " · "),
-                                      systemImage: "xmark.circle.fill")
-                            }.buttonStyle(.plain).font(.caption).foregroundStyle(Lime.acid).padding(.top, 6)
+                        ConnectView(layout: .expanded, showsAction: !showCompactConnection, narrow: narrow, wide: wide)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showCompactConnection)
+                            .onGeometryChange(for: Bool.self) { geometry in
+                                geometry.frame(in: .named(ScrollSpace.points)).minY <= -42
+                            } action: { isScrolled in
+                                showCompactConnection = isScrolled
+                            }
+                        header
+                        if state.configs.isEmpty {
+                            emptyState
+                        } else {
+                            modePicker
+                            if filtering {
+                                Button { resetFilters() } label: {
+                                    Label([collection, country, transport, availability].filter { !$0.isEmpty }.joined(separator: " · "),
+                                          systemImage: "xmark.circle.fill")
+                                }.buttonStyle(.plain).font(.caption).foregroundStyle(Lime.acid).padding(.top, 6)
+                            }
+                            list
                         }
-                        list
                     }
                     if narrow { WispSignature() }
                 }
@@ -188,7 +195,7 @@ struct PointsView: View {
             if let warning = state.selectionWarning {
                 Text(warning).font(.caption).foregroundStyle(Lime.amb).padding(8)
             }
-            addButton
+            if !state.configs.isEmpty || !state.subscriptions.isEmpty { addButton }
             if !narrow { WispSignature() }
         }
         .background(Lime.panel)

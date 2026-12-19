@@ -77,6 +77,7 @@ private struct RoutingDraft: Equatable {
 }
 
 struct SettingsView: View {
+    @EnvironmentObject private var updates: ReleaseChecker
     @AppStorage("showMenuRate") private var showMenuRate = false
     var back: () -> Void = {}
     @State private var choosingMode = false
@@ -129,6 +130,13 @@ struct SettingsView: View {
                         }
                         Toggle("Скорость загрузки в строке меню", isOn: $showMenuRate)
                         Toggle("Уведомлять о смене точки", isOn: $state.failoverNotifications)
+                    }
+                    section("О приложении", "info.circle") {
+                        Text("Wisp \(updates.version) · сборка \(updates.build)")
+                        Link("GitHub", destination: ReleaseChecker.repository).foregroundStyle(Lime.acid)
+                        Button(updates.busy ? "Проверяем…" : "Проверить обновления") {
+                            Task { await updates.check(manual: true) }
+                        }.disabled(updates.busy)
                     }
                     section("Поддержка", "questionmark.circle") {
                         Link("Задать вопрос или оставить отзыв", destination: URL(string: "https://github.com/DenisDudyrew/wisp/issues/new")!)
