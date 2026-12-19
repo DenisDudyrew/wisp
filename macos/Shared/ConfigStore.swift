@@ -225,7 +225,8 @@ final class ConfigStore {
         let parsed: [ConfigInfo]
         let warning: String?
         do {
-            if trimmed.contains("://"), !trimmed.contains("\n"), !trimmed.contains(" ") {
+            if !trimmed.hasPrefix("{"), !trimmed.hasPrefix("["), !trimmed.hasPrefix("proxies:"),
+               trimmed.contains("://"), !trimmed.contains("\n"), !trimmed.contains(" ") {
                 parsed = [try parseConfig(input: trimmed)]
                 warning = nil
             } else {
@@ -314,17 +315,16 @@ final class ConfigStore {
         } catch {
             throw SubscriptionError.badResponse
         }
-        guard let content = String(data: fetched.data, encoding: .utf8) else {
-            throw SubscriptionError.invalidEncoding
-        }
-
+        let contents = ([fetched.data] + fetched.alternatives).compactMap { String(data: $0, encoding: .utf8) }
+        guard !contents.isEmpty else { throw SubscriptionError.invalidEncoding }
         let report: SubscriptionImport
         do {
-            report = try parseSubscriptionReport(content: content)
+            report = try mergeSubscriptionFormats(contents: contents)
         } catch {
             throw userFacingCoreError(error)
         }
         let parsed = report.configs
+        try Task.checkCancellation()
         let warning = report.skipped.importWarning
         guard !parsed.isEmpty else { throw SubscriptionError.noUsableProfiles(warning) }
         guard parsed.count <= Self.maxSubscriptionConfigs else { throw SubscriptionError.tooManyConfigs }
@@ -472,6 +472,10 @@ private extension SkippedProfiles {
         var reasons: [String] = []
         func add(_ reason: String, count: UInt32, lines: [UInt32]) {
             guard count > 0 else { return }
+            if lines.isEmpty {
+                reasons.append("\(reason) — \(count)")
+                return
+            }
             let examples = lines.map(String.init).joined(separator: ", ")
             let suffix = Int(count) > lines.count ? ", …" : ""
             reasons.append("\(reason) — \(count) (строки \(examples)\(suffix))")

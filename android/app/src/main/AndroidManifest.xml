@@ -36,6 +36,33 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Wisp.Control" />
         <receiver
+            android:name=".WispPowerWidget"
+            android:exported="false"
+            android:label="@string/wisp_widget_power_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/wisp_widget_power_info" />
+        </receiver>
+        <receiver
+            android:name=".WispLatencyWidget"
+            android:exported="false"
+            android:label="@string/wisp_widget_latency_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/wisp_widget_latency_info" />
+        </receiver>
+        <receiver
+            android:name=".WispSpeedWidget"
+            android:exported="false"
+            android:label="@string/wisp_widget_speed_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/wisp_widget_speed_info" />
+        </receiver>
+        <receiver
             android:name=".WispCompactWidget"
             android:exported="false"
             android:label="@string/wisp_widget_compact_name">

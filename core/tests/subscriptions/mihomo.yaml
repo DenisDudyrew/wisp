@@ -1,0 +1,27 @@
+# Synthetic only. The provider's rules and external resources must not be used.
+mixed-port: 7890
+proxies:
+  - name: "Berlin #1"
+    type: vless
+    server: example.org
+    port: 443
+    uuid: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+    tls: true
+    servername: edge.example.org
+    network: ws
+    ws-opts:
+      path: /test?q=1
+      headers: {Host: cdn.example.org}
+  - {name: VM, type: vmess, server: example.org, port: 443, uuid: 7c9e6679-7425-40de-944b-e07fc1f90ae7, cipher: auto, tls: true, network: grpc, grpc-opts: {grpc-service-name: test}}
+  - {name: TR, type: trojan, server: example.org, port: 443, password: 'a:@+#&%'}
+  - {name: SS, type: ss, server: example.org, port: 8388, cipher: chacha20-ietf-poly1305, password: 'a:@+#&%'}
+  - {name: HY, type: hysteria2, server: example.org, port: 443, password: 'abc', obfs: salamander, obfs-password: 'p+&='}
+  - {name: TU, type: tuic, server: example.org, port: 443, uuid: 7c9e6679-7425-40de-944b-e07fc1f90ae7, password: test, congestion-controller: bbr, alpn: [h3]}
+  - {name: S, type: socks5, server: '2001:db8::1', port: 1080, username: test, password: test}
+  - {name: H, type: http, server: example.org, port: 8080}
+  - {name: HS, type: http, server: example.org, port: 443, tls: true, sni: edge.example.org}
+  - {name: AT, type: anytls, server: example.org, port: 443, password: test}
+  - {name: WG, type: wireguard, server: example.org, port: 51820, ip: 10.1.1.1, private-key: 'YNXtAzepDqRv9H52osJVDQnznT5AM11eCK3ESpwSt04=', public-key: 'Z1XXLsKYkYxuiYjJIkRvtIKFepCYHTgON+GwPq7SOV4='}
+proxy-groups:
+  - {name: Group, type: select, proxies: [TR, VM]}
+rules: [MATCH,Group]

@@ -25,6 +25,9 @@ pub fn outbound_json(cfg: &Config) -> Value {
             out.insert("type".into(), json!("vmess"));
             out.insert("uuid".into(), json!(c.uuid));
             out.insert("security".into(), json!(c.security));
+            if c.alter_id > 0 {
+                out.insert("alter_id".into(), json!(c.alter_id));
+            }
             insert_tls(&mut out, &c.tls);
             insert_transport(&mut out, &c.transport);
         }

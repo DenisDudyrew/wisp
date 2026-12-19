@@ -142,7 +142,7 @@ final class VPNManager: ObservableObject {
         defer { busy = false }
         state = .connecting
         do {
-            try HelperInstaller.shared.ensureRegistered()
+            try await HelperInstaller.shared.ensureRegistered()
             try await start(settings)
         } catch {
             clashAPIToken = nil

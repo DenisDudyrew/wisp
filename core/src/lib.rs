@@ -5,12 +5,14 @@ mod parse;
 mod routing;
 mod singbox;
 mod subscription;
+mod structured;
+mod xray;
 pub use routing::*;
 
 pub use error::WispError;
 pub use model::Config;
 pub use parse::parse_uri;
-pub use subscription::parse_subscription;
+pub use subscription::{merge_subscription_formats, parse_subscription};
 
 uniffi::setup_scaffolding!();
 

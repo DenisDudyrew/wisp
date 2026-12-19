@@ -108,6 +108,13 @@ The engine uses up to 64 checks per server and network from the last seven days.
 - [ ] Measure Android battery use and traffic over 24 hours under comparable conditions.
 - [ ] Verify menu actions, Mac wake, Wi-Fi → LTE → Wi-Fi, unstable links and long sessions. Compare recovery times and unintended switches with 1.2.0 and fix regressions before release.
 
+<a id="v135"></a>
+## 1.3.5 · Universal subscription import
+
+- [x] Update the in-app version number to 1.3.5.
+- [x] Add a 1×1 VPN toggle, a 3×1 server and latency widget and a 2×2 VPN speed widget on Android.
+- [ ] Publish Wisp for macOS and Android with the tag `1.3.5`. Include provider-independent subscription import and fixes for the macOS background service.
+
 <a id="v140"></a>
 ## 1.4.0 · updates, migration and onboarding
 
@@ -117,12 +124,6 @@ The engine uses up to 64 checks per server and network from the last seven days.
 - [ ] Offer system, light, dark and AMOLED themes. Keep Lime as the default accent and offer Ocean, Lavender, Sunset and Mono. Add a motion preference. The update prompt should show changes and offer Download and Later.
 
 Acceptance requires migration without manually recreating rules.
-
-<a id="v150"></a>
-## 1.5.0 · Connection protection
-
-- [ ] Add an optional Kill Switch. Block traffic outside the VPN on unexpected disconnect until recovery or explicit user action. Explain manual disconnect, network changes and direct exceptions on each platform.
-- [ ] Distinguish blocked traffic from a stopped VPN and offer reconnection.
 
 <a id="v200"></a>
 ## 2.0.0 · Windows
@@ -140,7 +141,18 @@ Acceptance requires migration without manually recreating rules.
 
 Keep native clients, Rust, sing-box, one-click connection and local history. Cloud accounts, telemetry, AI features and engine replacement are outside this plan. GitHub Actions builds remain manual pending a separate quota review in January 2027.
 
+## After 2.0.0 · Smart Engine monetization
+
+Before the TikTok video, test a 14-day trial followed by an optional one-time purchase. The target price is RUB 299.
+
+- [ ] Give everyone full access for 14 days. Explain upfront what stays free. No automatic charge.
+- [ ] **Wisp Free** keeps manual server selection, subscriptions, ping checks, split tunneling and saved settings. No ads, mandatory registration or speed limits imposed by Wisp.
+- [ ] **Wisp Pro** unlocks Smart Engine permanently, including Auto, Speed, Stability and automatic failover. Server access is separate.
+- [ ] Plan purchase restoration, use on multiple personal devices and offline license validation.
+
+- [ ] Assess moving future versions away from MIT and making the repository private. Check contributor rights, existing releases and GPL obligations for sing-box and Android libbox before deciding. Choose a public download link for the video.
+
 ## After 2.0.0 · TikTok video
 
 - [ ] Create a 20–25 second vertical video with motion graphics, voiceover and captions. Show how Smart Engine 2.0 selects a server and Wisp connects to it on macOS and Android.
-- [ ] Show the [Wisp repository](https://github.com/DenisDudyrew/wisp) URL in the closing shot and include a link when publishing.
+- [ ] Show the public Wisp download URL in the closing shot and include a link when publishing.

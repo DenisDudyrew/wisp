@@ -1,0 +1,13 @@
+[
+  {"remarks":"Xray","outbounds":[
+    {"protocol":"vless","settings":{"vnext":[{"address":"example.org","port":443,"users":[{"id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","encryption":"none"}]}]},"streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":"example.org","fingerprint":"chrome","publicKey":"G0zkL2vJrS0sVN7W3cXy8hQ9mP1nT4wB6dF5uA2xC8g","shortId":"6ba85179e30d4fc2"}}},
+    {"protocol":"vmess","settings":{"vnext":[{"address":"example.org","port":443,"users":[{"id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","security":"auto"}]}]},"streamSettings":{"network":"ws","wsSettings":{"path":"/vm"},"security":"tls"}},
+    {"protocol":"trojan","settings":{"servers":[{"address":"example.org","port":443,"password":"test"}]},"streamSettings":{"security":"tls","network":"grpc","grpcSettings":{"serviceName":"demo"}}},
+    {"protocol":"shadowsocks","settings":{"servers":[{"address":"example.org","port":8388,"method":"chacha20-ietf-poly1305","password":"test"}]}},
+    {"protocol":"socks","settings":{"servers":[{"address":"example.org","port":1080,"users":[{"user":"a","pass":"b"}]}]}},
+    {"protocol":"http","settings":{"servers":[{"address":"example.org","port":3128}]}},
+    {"protocol":"wireguard","settings":{"address":["10.1.1.1/32"],"secretKey":"YNXtAzepDqRv9H52osJVDQnznT5AM11eCK3ESpwSt04=","peers":[{"publicKey":"Z1XXLsKYkYxuiYjJIkRvtIKFepCYHTgON+GwPq7SOV4=","endpoint":"example.org:51820"}]}},
+    {"protocol":"freedom"}
+  ]},
+  {"remarks":"HY","outbounds":[{"protocol":"hysteria","settings":{"address":"example.org","port":443,"version":2},"streamSettings":{"security":"tls","network":"hysteria","hysteriaSettings":{"version":2,"auth":"test"},"tlsSettings":{"serverName":"example.org"}}}]}
+]

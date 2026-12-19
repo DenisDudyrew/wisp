@@ -21,6 +21,16 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
             .cloned()
             .filter(|s| !s.is_empty()),
         insecure: q.get("allowInsecure").map(|v| v == "1").unwrap_or(false),
+        alpn: q
+            .get("alpn")
+            .map(|s| {
+                s.split(',')
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        utls_fingerprint: q.get("fp").cloned().filter(|v| !v.is_empty()),
         ..Default::default()
     };
     if q.get("security").map(String::as_str) == Some("none") {

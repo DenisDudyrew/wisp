@@ -5,6 +5,10 @@ import SwiftUI
 final class WispAppDelegate: NSObject, NSApplicationDelegate {
     private var quitting = false
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { try? await HelperInstaller.shared.ensureRegistered() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !quitting else { return .terminateLater }
         quitting = true

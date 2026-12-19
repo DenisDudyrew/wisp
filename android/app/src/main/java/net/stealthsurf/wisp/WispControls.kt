@@ -27,6 +27,14 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal enum class WidgetKind(val provider: Class<out WispWidgetProvider>, val layout: Int, val title: String) {
+    POWER(WispPowerWidget::class.java, R.layout.wisp_widget_power, "Кнопка VPN · 1×1"),
+    COMPACT(WispCompactWidget::class.java, R.layout.wisp_widget_compact, "Компактный · 2×1"),
+    LATENCY(WispLatencyWidget::class.java, R.layout.wisp_widget_latency, "Сервер и пинг · 3×1"),
+    SPEED(WispSpeedWidget::class.java, R.layout.wisp_widget_speed, "Скорость VPN · 2×2"),
+    WIDE(WispWideWidget::class.java, R.layout.wisp_widget_wide, "Состояние VPN · 4×2"),
+}
+
 internal object WispControls {
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
@@ -60,8 +68,8 @@ internal object WispControls {
         if (!handled) openControls()
     }
 
-    fun requestWidget(context: Context, compact: Boolean, manual: () -> Unit) {
-        val provider = if (compact) WispCompactWidget::class.java else WispWideWidget::class.java
+    fun requestWidget(context: Context, kind: WidgetKind, manual: () -> Unit) {
+        val provider = kind.provider
         val manager = AppWidgetManager.getInstance(context)
         val requested = runCatching {
             manager.isRequestPinAppWidgetSupported &&
@@ -220,21 +228,45 @@ abstract class WispWidgetProvider(private val layout: Int) : AppWidgetProvider()
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        if (layout == R.layout.wisp_widget_speed) speedInstalled = ids.isNotEmpty()
         if (ids.isNotEmpty()) manager.updateAppWidget(ids, widget(context, layout, javaClass, WispVpnService.state.value))
     }
 
     companion object {
         private const val TOGGLE = "com.denisdudyrew.wisp.WIDGET_TOGGLE"
 
-        internal fun renderAll(context: Context, state: VpnState) {
+        internal fun observeWidgets(context: Context, scope: CoroutineScope) {
+            scope.launch {
+                var previous: VpnState? = null
+                WispVpnService.state.collect { state ->
+                    val old = previous
+                    previous = state
+                    when {
+                        old == null || old.status != state.status || old.point != state.point ->
+                            renderAll(context, state)
+                        state.status == VpnStatus.CONNECTED -> {
+                            if (old.pings[state.point?.id] != state.pings[state.point?.id])
+                                renderAll(context, state, WidgetKind.LATENCY)
+                            if (speedInstalled && (old.upload != state.upload || old.download != state.download))
+                                renderAll(context, state, WidgetKind.SPEED)
+                        }
+                    }
+                }
+            }
+        }
+
+        private var speedInstalled = false
+
+        private fun renderAll(context: Context, state: VpnState, only: WidgetKind? = null) {
             val manager = AppWidgetManager.getInstance(context)
-            val providers = listOf(
-                WispCompactWidget::class.java to R.layout.wisp_widget_compact,
-                WispWideWidget::class.java to R.layout.wisp_widget_wide,
-            )
-            for ((provider, layout) in providers) {
+            for (kind in WidgetKind.entries) {
+                if (only != null && kind != only) continue
+                val provider = kind.provider
+                val layout = kind.layout
                 val component = ComponentName(context, provider)
-                if (manager.getAppWidgetIds(component).isNotEmpty()) {
+                val installed = manager.getAppWidgetIds(component).isNotEmpty()
+                if (kind == WidgetKind.SPEED) speedInstalled = installed
+                if (installed) {
                     manager.updateAppWidget(component, widget(context, layout, provider, state))
                 }
             }
@@ -261,6 +293,17 @@ abstract class WispWidgetProvider(private val layout: Int) : AppWidgetProvider()
                 else -> R.color.wisp_widget_amber
             }
             return RemoteViews(context.packageName, layout).apply {
+                val power = layout == R.layout.wisp_widget_power
+                val tint = when {
+                    connected -> R.color.wisp_widget_ink_text
+                    status == VpnStatus.OFF -> R.color.wisp_widget_lime
+                    else -> statusColor
+                }
+                setInt(R.id.widget_toggle, "setBackgroundResource", if (connected) R.drawable.widget_toggle_active else R.drawable.widget_toggle)
+                setInt(R.id.widget_toggle, "setColorFilter", context.getColor(tint))
+                setContentDescription(R.id.widget_toggle, "${status.title}. $action")
+                setOnClickPendingIntent(R.id.widget_toggle, toggle)
+                if (power) return@apply
                 setTextViewText(R.id.widget_status, if (wide) status.title else when (status) {
                     VpnStatus.CONNECTED -> "Подключён"
                     VpnStatus.OFF -> "Отключён"
@@ -271,10 +314,22 @@ abstract class WispWidgetProvider(private val layout: Int) : AppWidgetProvider()
                 })
                 setTextColor(R.id.widget_status, context.getColor(statusColor))
                 setInt(R.id.widget_panel, "setBackgroundResource", if (connected) R.drawable.widget_panel_active else R.drawable.widget_panel)
-                setInt(R.id.widget_toggle, "setBackgroundResource", if (connected) R.drawable.widget_toggle_active else R.drawable.widget_toggle)
-                setInt(R.id.widget_toggle, "setColorFilter", context.getColor(if (connected) R.color.wisp_widget_ink_text else R.color.wisp_widget_lime))
-                setContentDescription(R.id.widget_toggle, action)
-                setOnClickPendingIntent(R.id.widget_toggle, toggle)
+                if (layout == R.layout.wisp_widget_latency) {
+                    val point = state.point.takeIf { connected }
+                    setTextViewText(R.id.widget_point, point?.let { exitName(it.name) } ?: "Wisp")
+                    if (point != null) {
+                        val ping = state.pings[point.id]?.let { "$it мс" } ?: "Нет замера"
+                        setTextViewText(R.id.widget_status, "$ping · ${point.protocol}")
+                    }
+                }
+                if (layout == R.layout.wisp_widget_speed) {
+                    val down = if (connected) rate(state.download) else "—"
+                    val up = if (connected) rate(state.upload) else "—"
+                    setTextViewText(R.id.widget_download, "↓  $down")
+                    setTextViewText(R.id.widget_upload, "↑  $up")
+                    setContentDescription(R.id.widget_download, "Приём $down")
+                    setContentDescription(R.id.widget_upload, "Отправка $up")
+                }
                 setOnClickPendingIntent(R.id.widget_details, WispControls.mainPendingIntent(context))
                 if (wide) {
                     val point = state.point?.name
@@ -288,3 +343,6 @@ abstract class WispWidgetProvider(private val layout: Int) : AppWidgetProvider()
 
 class WispCompactWidget : WispWidgetProvider(R.layout.wisp_widget_compact)
 class WispWideWidget : WispWidgetProvider(R.layout.wisp_widget_wide)
+class WispPowerWidget : WispWidgetProvider(R.layout.wisp_widget_power)
+class WispLatencyWidget : WispWidgetProvider(R.layout.wisp_widget_latency)
+class WispSpeedWidget : WispWidgetProvider(R.layout.wisp_widget_speed)

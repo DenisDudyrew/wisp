@@ -29,6 +29,9 @@ pub(crate) fn parse_subscription_with_report(
         return Err(WispError::EmptySubscription);
     }
 
+    if let Some(result) = crate::structured::parse(trimmed) {
+        return result;
+    }
     let text = if looks_like_uri_list(trimmed) {
         content.to_string()
     } else {
@@ -41,6 +44,11 @@ pub(crate) fn parse_subscription_with_report(
         return Err(WispError::InputTooLarge);
     }
 
+    if text.trim() != trimmed {
+        if let Some(result) = crate::structured::parse(text.trim()) {
+            return result;
+        }
+    }
     let mut configs = Vec::new();
     let mut skipped = SkippedProfiles::default();
     for (index, line) in text.lines().enumerate() {
@@ -90,4 +98,55 @@ fn looks_like_uri_list(text: &str) -> bool {
         .next()
         .map(|l| l.contains("://"))
         .unwrap_or(false)
+}
+
+/// Process responses in request preference order, regardless of completion order.
+/// A profile's display name is not part of the connection identity. In particular,
+/// do not collapse users, ports, transports or TLS settings on a shared server.
+#[uniffi::export]
+pub fn merge_subscription_formats(
+    contents: Vec<String>,
+) -> Result<crate::SubscriptionImport, WispError> {
+    use std::collections::HashSet;
+    let mut feeds = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut configs = Vec::new();
+    let mut bytes = 0;
+    let mut warning = None;
+    let mut first_error = None;
+    for content in &contents {
+        if !feeds.insert(content.trim()) {
+            continue;
+        }
+        let (points, skipped) = match parse_subscription_with_report(content) {
+            Ok(parsed) if !parsed.0.is_empty() => parsed,
+            Ok(_) => continue,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                continue;
+            }
+        };
+        // Line numbers from different representations cannot be combined.
+        // Keep diagnostics from the preferred usable feed.
+        warning.get_or_insert(skipped);
+        for point in points {
+            let mut key = crate::singbox::outbound_json(&point);
+            if let Some(fields) = key.as_object_mut() {
+                fields.remove("tag");
+            }
+            if !seen.insert(key) {
+                continue;
+            }
+            if configs.len() >= crate::limits::MAX_SUBSCRIPTION_PROFILES {
+                return Err(WispError::TooManyProfiles);
+            }
+            bytes += point.raw_uri.len();
+            if bytes > crate::limits::MAX_SUBSCRIPTION_BYTES {
+                return Err(WispError::InputTooLarge);
+            }
+            configs.push(crate::to_info(&point)?);
+        }
+    }
+    let skipped = warning.ok_or_else(|| first_error.unwrap_or(WispError::EmptySubscription))?;
+    Ok(crate::SubscriptionImport { configs, skipped })
 }

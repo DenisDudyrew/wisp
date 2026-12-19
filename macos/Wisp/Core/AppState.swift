@@ -327,7 +327,7 @@ final class AppState: ObservableObject {
             return false
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let url = URL(string: trimmed),
+        if !trimmed.contains(where: \.isNewline), let url = URL(string: trimmed),
            url.scheme?.lowercased() == "https",
            url.host != nil {
             // HTTPS-прокси с авторизацией — точка, а не подписка. Для ссылки
