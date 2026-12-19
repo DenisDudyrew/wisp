@@ -9,6 +9,7 @@ import org.json.JSONObject
 import uniffi.wisp_core.ConfigInfo
 import uniffi.wisp_core.SkippedProfiles
 import uniffi.wisp_core.SubscriptionImport
+import uniffi.wisp_core.mergeSubscriptionFormats
 import uniffi.wisp_core.parseConfig
 import uniffi.wisp_core.parseSubscriptionReport
 import java.io.ByteArrayOutputStream
@@ -63,46 +64,73 @@ internal fun subscriptionUrl(source: String): String? {
     if (!value.startsWith("https://", ignoreCase = true) || '\n' in value) return null
     val uri = URI(value)
     // An authenticated HTTPS proxy uses the same scheme as a subscription URL.
-    return value.takeIf { uri.userInfo == null && uri.host != null }
+    return value.takeIf { uri.userInfo == null && uri.host != null && !(uri.port != -1 && uri.fragment != null) }
 }
 
 internal data class ImportedProfiles(val report: SubscriptionImport, val metadata: SubscriptionMetadata? = null)
 
 internal fun importProfiles(source: String, url: String? = subscriptionUrl(source)): ImportedProfiles {
     if (url != null) {
-        val connection = URI(url).toURL().openConnection() as HttpURLConnection
-        return try {
-            connection.connectTimeout = 12_000
-            connection.readTimeout = 15_000
-            connection.setRequestProperty("Accept", "text/plain, */*;q=0.8")
-            connection.setRequestProperty("User-Agent", "Wisp Android")
-            val status = connection.responseCode
-            if (status !in 200..299) error("Сервер подписки вернул HTTP $status")
-            val limit = 4 * 1024 * 1024
-            val result = ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    check(result.size() + count <= limit) { "Подписка больше 4 МБ" }
-                    result.write(buffer, 0, count)
+        val requests = listOf("Wisp Android", "Happ/2.0", "Clash.Meta/1.19", "sing-box/1.14.6").map { agent ->
+            subscriptionPool.submit<Feed> { downloadProfiles(url, agent) }
+        }
+        val responses = mutableListOf<Feed>()
+        var failure: Throwable? = null
+        try {
+            for (request in requests) {
+                try {
+                    responses.add(request.get())
+                } catch (error: java.util.concurrent.ExecutionException) {
+                    if (failure == null) failure = error.cause
                 }
             }
-            ImportedProfiles(
-                parseSubscriptionReport(result.toString(Charsets.UTF_8.name())),
-                SubscriptionMetadata.fromHeaders(connection::getHeaderField),
-            )
         } finally {
-            connection.disconnect()
+            requests.forEach { it.cancel(true) }
         }
+        if (responses.isEmpty()) throw (failure ?: IllegalStateException("Нет ответа подписки"))
+        return ImportedProfiles(mergeSubscriptionFormats(responses.map { it.body }), responses.first().metadata)
     }
 
     val value = source.trim()
-    if ('\n' in value || !value.contains("://")) return ImportedProfiles(parseSubscriptionReport(source))
+    if ('\n' in value || !value.contains("://") || value.startsWith("[") || value.startsWith("{") || value.startsWith("proxies:"))
+        return ImportedProfiles(parseSubscriptionReport(source))
     return ImportedProfiles(SubscriptionImport(
         listOf(parseConfig(value)), SkippedProfiles(0u, emptyList(), 0u, emptyList(), 0u, emptyList()),
     ))
+}
+
+private val subscriptionPool = java.util.concurrent.Executors.newFixedThreadPool(4) { task ->
+    Thread(task, "Wisp subscription").apply { isDaemon = true }
+}
+private data class Feed(val body: String, val metadata: SubscriptionMetadata)
+
+private fun downloadProfiles(url: String, agent: String): Feed {
+    val connection = URI(url).toURL().openConnection() as HttpURLConnection
+    return try {
+        connection.connectTimeout = 12_000
+        connection.readTimeout = 15_000
+        connection.setRequestProperty("Accept", "text/plain, */*;q=0.8")
+        connection.setRequestProperty("User-Agent", agent)
+        val status = connection.responseCode
+        if (status !in 200..299) error("Сервер подписки вернул HTTP $status")
+        val limit = 4 * 1024 * 1024
+        val result = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                check(result.size() + count <= limit) { "Подписка больше 4 МБ" }
+                result.write(buffer, 0, count)
+            }
+        }
+        Feed(
+            result.toString(Charsets.UTF_8.name()),
+            SubscriptionMetadata.fromHeaders(connection::getHeaderField),
+        )
+    } finally {
+        connection.disconnect()
+    }
 }
 
 internal object ProfileStore {
@@ -187,6 +215,7 @@ internal object ProfileStore {
 internal fun SkippedProfiles.importWarning(): String? {
     fun describe(reason: String, count: UInt, lines: List<UInt>): String? {
         if (count == 0u) return null
+        if (lines.isEmpty()) return "$reason — $count"
         val suffix = if (count > lines.size.toUInt()) ", …" else ""
         return "$reason — $count (строки ${lines.joinToString()}$suffix)"
     }

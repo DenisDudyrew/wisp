@@ -18,6 +18,12 @@
     <string name="wisp_widget_initial_status">VPN отключён</string>
     <string name="wisp_connect_label">Подключить VPN</string>
 
+    <string name="wisp_widget_power_name">Wisp · кнопка VPN</string>
+    <string name="wisp_widget_power_description">Включение и отключение VPN одним касанием</string>
+    <string name="wisp_widget_latency_name">Wisp · сервер и пинг</string>
+    <string name="wisp_widget_latency_description">Активная точка и последняя измеренная задержка</string>
+    <string name="wisp_widget_speed_name">Wisp · скорость VPN</string>
+    <string name="wisp_widget_speed_description">Скорость приёма и отправки через VPN</string>
     <style name="Theme.Wisp.Control" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>

@@ -359,7 +359,38 @@ final class SingBoxRunner: NSObject, WispHelperProtocol {
         HelperLog.write("sing-box завершился: код \(exited.terminationStatus)")
     }
 
+    // launchd can kill the helper while leaving its root child reparented to PID 1.
+    private func stopOrphanedTunnel() throws {
+        guard executableOverride == nil else { return }
+        let expected = "/Applications/Wisp.app/Contents/Library/LaunchServices/sing-box"
+        guard singBoxURL.path == expected else { return }
+        let capacity = Int(proc_listallpids(nil, 0)) + 256
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let count = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        guard count > 0, count < capacity else { throw HelperError.stopTimedOut }
+
+        func isOrphan(_ pid: pid_t) -> Bool {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard pid > 1, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+                  info.pbi_ppid == 1, info.pbi_uid == 0 else { return false }
+            var path = [CChar](repeating: 0, count: 4096)
+            return proc_pidpath(pid, &path, 4096) > 0 && String(cString: path) == expected
+        }
+
+        for pid in pids.prefix(Int(count)) where isOrphan(pid) {
+            HelperLog.write("Остановка оставшегося sing-box (pid \(pid))")
+            guard kill(pid, SIGTERM) == 0 || errno == ESRCH else { throw HelperError.stopTimedOut }
+            for _ in 0..<100 {
+                if !isOrphan(pid) { break }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            guard !isOrphan(pid) else { throw HelperError.stopTimedOut }
+        }
+    }
+
     private func stopLocked() throws {
+        if process == nil { try stopOrphanedTunnel() }
         if let process, process.isRunning {
             // SIGTERM lets sing-box remove the TUN routes before a new start.
             process.terminate()

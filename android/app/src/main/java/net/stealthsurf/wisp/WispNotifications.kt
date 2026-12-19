@@ -22,9 +22,7 @@ class WispApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         WispNotifications.createChannels(this)
-        WispControls.observe(CoroutineScope(Dispatchers.Main.immediate)) { state ->
-            WispWidgetProvider.renderAll(this, state)
-        }
+        WispWidgetProvider.observeWidgets(this, CoroutineScope(Dispatchers.Main.immediate))
     }
 }
 

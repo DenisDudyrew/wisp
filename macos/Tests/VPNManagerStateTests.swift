@@ -72,7 +72,7 @@ struct ConfigStore {
 @MainActor
 struct HelperInstaller {
     static let shared = Self()
-    func ensureRegistered() throws {}
+    func ensureRegistered() async throws {}
 }
 
 @main

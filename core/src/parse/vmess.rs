@@ -55,7 +55,8 @@ pub fn parse(uri: &str) -> Result<Config, WispError> {
     let payload = uri
         .strip_prefix("vmess://")
         .ok_or_else(|| WispError::InvalidUri("missing vmess:// prefix".into()))?;
-    let json_text = b64_decode_string(payload.trim_end_matches(['#', '/']))?;
+    let json_text = b64_decode_string(payload)
+        .or_else(|_| b64_decode_string(payload.trim_end_matches(['#', '/'])))?;
     let share: VmessShare =
         serde_json::from_str(&json_text).map_err(|e| WispError::BadJson(e.to_string()))?;
 

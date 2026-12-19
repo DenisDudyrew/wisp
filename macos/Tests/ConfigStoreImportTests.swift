@@ -7,6 +7,33 @@ enum ConfigStoreImportTests {
         let store = ConfigStore(directory: directory)
         defer { try? FileManager.default.removeItem(at: directory) }
 
+        for (file, count) in [("mihomo.yaml", 11), ("sing-box.json", 13), ("xray.json", 8)] {
+            let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../core/tests/subscriptions/\(file)").standardizedFileURL
+            let data = try Data(contentsOf: fixture)
+            let sandbox = directory.appendingPathComponent(file)
+            let testStore = ConfigStore(directory: sandbox)
+            let direct = try testStore.importUri(String(decoding: data, as: UTF8.self))
+            precondition(direct.addedCount == count)
+            let encoded = try testStore.importUri(data.base64EncodedString())
+            precondition(encoded.addedCount == 0)
+            let refreshed = try await testStore.refreshSubscription(url: "https://provider.example/test") {
+                .init(data: data, finalURL: $0, provider: nil)
+            }
+            precondition(refreshed.configIds.count == count)
+            let saved = ConfigStore(directory: sandbox).loadAll()
+            precondition(saved.count == 2 * count)
+        }
+
+        let multi = ConfigStore(directory: directory.appendingPathComponent("variants"))
+        let merged = try await multi.refreshSubscription(url: "https://arbitrary.example/feed") {
+            .init(data: Data("socks5://example.org:1080#Main".utf8), finalURL: $0, provider: nil,
+                  alternatives: [Data("proxies: [broken".utf8),
+                                 Data("socks://example.org:1080#OtherName\nsocks://example.org:1081#Second".utf8)])
+        }
+        precondition(merged.configIds.count == 2)
+        precondition(Set(multi.loadAll().map(\.name)) == ["Main", "Second"])
+
         let alpha = "socks://127.0.0.1:19081#Alpha"
         let beta = "socks://127.0.0.1:19082#Beta"
         let first = try store.importUri(alpha)

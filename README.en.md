@@ -41,6 +41,6 @@ Open the [latest Wisp release](https://github.com/DenisDudyrew/wisp/releases/lat
 
 ### Why are some servers missing?
 
-Wisp shows which lines it skipped and why. If your provider offers several subscription formats, choose a list of links instead of Clash YAML. [Supported formats and limitations](docs/en/DEVELOPMENT.md#profiles-and-routing)
+Wisp reads link lists, Clash/Mihomo YAML, sing-box JSON and Xray JSON. It imports compatible endpoints and keeps its own DNS and routing settings. [Supported formats and limitations](docs/en/DEVELOPMENT.md#profiles-and-routing)
 
 [Release notes](docs/en/release-notes/) · [Documentation](docs/en/README.md) · [Report an issue](https://github.com/DenisDudyrew/wisp/issues) · [MIT license](LICENSE)

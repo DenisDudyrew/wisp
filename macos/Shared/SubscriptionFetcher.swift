@@ -21,6 +21,7 @@ enum SubscriptionFetcher {
         /// Метаданные провайдера из HTTP-заголовков подписки (как в Happ/Streisand):
         /// profile-title, subscription-userinfo, profile-update-interval, announce.
         let provider: ProviderInfo?
+        var alternatives: [Data] = []
     }
 
     /// Информация о провайдере, которую панели подписок отдают заголовками.
@@ -52,9 +53,23 @@ enum SubscriptionFetcher {
     private static let curlPath = "/usr/bin/curl"
 
     static func fetch(_ initialURL: URL) async throws -> Result {
+        async let happ = try? fetch(initialURL, agentOverride: "Happ/2.0")
+        async let clash = try? fetch(initialURL, agentOverride: "Clash.Meta/1.19")
+        async let sing = try? fetch(initialURL, agentOverride: "sing-box/1.14.6")
+        let primary: Swift.Result<Result, Error>
+        do { primary = .success(try await fetch(initialURL, agentOverride: nil)) }
+        catch { primary = .failure(error) }
+        let variants = await [try? primary.get(), happ, clash, sing].compactMap { $0 }
+        try Task.checkCancellation()
+        guard var first = variants.first else { return try primary.get() }
+        first.alternatives = variants.dropFirst().map(\.data)
+        return first
+    }
+
+    static func fetch(_ initialURL: URL, agentOverride: String?) async throws -> Result {
         guard validHTTPSURL(initialURL) else { throw FetchError.invalidURL }
         var currentURL = initialURL
-        let deadline = Date().addingTimeInterval(maximumDuration)
+        let deadline = Date().addingTimeInterval(agentOverride != nil ? 12 : maximumDuration)
 
         for redirectCount in 0...maximumRedirects {
             guard validHTTPSURL(currentURL),
@@ -78,7 +93,7 @@ enum SubscriptionFetcher {
                 guard remaining > 0 else { throw FetchError.transferFailed }
                 do {
                     let result = try await performCurl(url: currentURL, host: host, address: address,
-                                                       timeout: min(20, max(1, Int(remaining))))
+                                                       timeout: min(20, max(1, Int(remaining))), agentOverride: agentOverride)
                     response = result.0
                     responseData = result.1
                     break
@@ -313,14 +328,14 @@ enum SubscriptionFetcher {
     }
 
     private static func performCurl(url: URL, host: String, address: String,
-                                    timeout: Int) async throws -> (CurlResult, Data) {
+                                    timeout: Int, agentOverride: String?) async throws -> (CurlResult, Data) {
         try await Task.detached(priority: .utility) {
-            try performCurlBlocking(url: url, host: host, address: address, timeout: timeout)
+            try performCurlBlocking(url: url, host: host, address: address, timeout: timeout, agentOverride: agentOverride)
         }.value
     }
 
     private static func performCurlBlocking(url: URL, host: String, address: String,
-                                            timeout: Int) throws -> (CurlResult, Data) {
+                                            timeout: Int, agentOverride: String?) throws -> (CurlResult, Data) {
         guard FileManager.default.isExecutableFile(atPath: curlPath) else { throw FetchError.transferFailed }
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("wisp-subscription-\(UUID().uuidString)", isDirectory: true)
@@ -337,7 +352,7 @@ enum SubscriptionFetcher {
         let bodyURL = directory.appendingPathComponent("body")
         let configURL = directory.appendingPathComponent("request.curlrc")
         let config = makeCurlConfig(url: url, host: host, address: address,
-                                    bodyURL: bodyURL, timeout: timeout)
+                                    bodyURL: bodyURL, timeout: timeout, agentOverride: agentOverride)
         guard FileManager.default.createFile(atPath: configURL.path, contents: Data(config.utf8),
                                              attributes: [.posixPermissions: 0o600]) else {
             try? metadataHandle.close()
@@ -395,12 +410,13 @@ enum SubscriptionFetcher {
     }
 
     static func makeCurlConfig(url: URL, host: String, address: String,
-                               bodyURL: URL, timeout: Int) -> String {
+                               bodyURL: URL, timeout: Int, agentOverride: String? = nil) -> String {
         let port = url.port ?? 443
         let resolveAddress = "\(host):\(port):\(address)"
         // Providers can return different credentials to browsers and VPN clients.
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let client = version.map { "Wisp/\($0)" } ?? "Wisp"
+        let agent = agentOverride ?? "\(client) (macOS)"
         return [
             "silent",
             "show-error",
@@ -413,7 +429,7 @@ enum SubscriptionFetcher {
             "max-filesize = \(maximumBytes)",
             "proxy = \"\"",
             "noproxy = \"*\"",
-            "user-agent = \"\(escapeConfig(client)) (macOS)\"",
+            "user-agent = \"\(escapeConfig(agent))\"",
             "header = \"Accept: text/plain, */*;q=0.8\"",
             "resolve = \"\(escapeConfig(resolveAddress))\"",
             "output = \"\(escapeConfig(bodyURL.path))\"",

@@ -1,0 +1,11 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/wisp_widget_speed_description"
+    android:initialLayout="@layout/wisp_widget_speed"
+    android:previewLayout="@layout/wisp_widget_speed"
+    android:minWidth="116dp"
+    android:minHeight="110dp"
+    android:resizeMode="horizontal"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

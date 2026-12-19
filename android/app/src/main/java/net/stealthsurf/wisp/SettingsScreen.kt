@@ -195,7 +195,7 @@ internal fun SettingsScreen(
     onNotifyPointSwitch: (Boolean) -> Unit,
     togglePush: (Boolean) -> Unit,
     notificationSettings: () -> Unit,
-    pinWidget: (Boolean) -> Unit,
+    pinWidget: (WidgetKind) -> Unit,
     addTile: () -> Unit,
     support: () -> Unit,
     dismiss: () -> Unit,
@@ -374,8 +374,9 @@ internal fun SettingsScreen(
                         SettingsAction("Уведомления Android", notificationSettings)
                         SettingsDisclosure("Виджеты и плитка", widgets) { widgets = !widgets }
                         if (widgets) {
-                            SettingsAction("Добавить компактный виджет") { pinWidget(true) }
-                            SettingsAction("Добавить широкий виджет") { pinWidget(false) }
+                            WidgetKind.entries.forEach { kind ->
+                                SettingsAction("Добавить · ${kind.title}") { pinWidget(kind) }
+                            }
                             SettingsAction("Добавить плитку в шторку", addTile)
                         }
                     }

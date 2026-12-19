@@ -1,0 +1,13 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <ImageButton
+        android:id="@+id/widget_toggle"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:layout_gravity="center"
+        android:background="@drawable/widget_toggle"
+        android:contentDescription="@string/wisp_connect_label"
+        android:scaleType="center"
+        android:src="@drawable/ic_widget_power" />
+</FrameLayout>

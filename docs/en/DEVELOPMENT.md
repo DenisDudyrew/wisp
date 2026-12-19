@@ -24,6 +24,8 @@ Wisp source is available under the [MIT License](../../LICENSE). See [third-part
 
 ## Profiles and routing
 
-Wisp reads individual links and plain or Base64-encoded URI lists. Supported protocols include VLESS with REALITY, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS4/4a/5, HTTP(S), AnyTLS, Naive HTTPS/QUIC and WireGuard. Clash YAML, internal `v2rayn://` links, WireGuard `.conf` files, XHTTP, mKCP and legacy QUIC transports for VLESS, VMess or Trojan are outside the current importer.
+Wisp reads individual links and plain or Base64-encoded URI lists. Supported protocols include VLESS with REALITY, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, SOCKS4/4a/5, HTTP(S), AnyTLS, Naive HTTPS/QUIC and WireGuard. The shared importer also reads standalone proxies from Clash/Mihomo YAML (`proxies`), sing-box JSON (`outbounds` and single-peer WireGuard `endpoints`) and Xray JSON objects or arrays, including Base64 wrappers. It skips routing, DNS, listeners, chains and external providers. For every HTTPS subscription Wisp requests four variants from the same URL (Wisp, Happ, Clash.Meta and sing-box), merges compatible endpoints by connection settings and keeps the first name for duplicates.
+
+Internal `v2rayn://` links, WireGuard `.conf` files, XHTTP, mKCP and legacy QUIC transports for VLESS, VMess or Trojan are outside the current importer.
 
 You can route domains directly or through the VPN. If rules overlap, **Always through VPN** takes priority. Direct destinations can see your network's public IP. Read the [DNS limitations](ARCHITECTURE.md#routing-and-dns) and [security model](SECURITY.md) before relying on these rules.

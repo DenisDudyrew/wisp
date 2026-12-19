@@ -401,8 +401,8 @@ private fun WispScreen() {
                         notificationSettings = {
                             context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                         },
-                        pinWidget = { compact ->
-                            WispControls.requestWidget(context, compact) {
+                        pinWidget = { kind ->
+                            WispControls.requestWidget(context, kind) {
                                 message = "Зажми пустое место на главном экране и выбери виджет Wisp"
                             }
                         },
@@ -924,7 +924,7 @@ private fun PowerIcon(modifier: Modifier, color: Color) {
     }
 }
 
-private fun rate(bytes: Long): String = when {
+internal fun rate(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> String.format(Locale.getDefault(), "%.1f МБ/с", bytes / (1024.0 * 1024))
     bytes >= 1024 -> "${bytes / 1024} КБ/с"
     else -> "$bytes Б/с"

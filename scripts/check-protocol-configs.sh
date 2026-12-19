@@ -40,3 +40,5 @@ printf '%s\n%s\n%s\n' \
   "$WG_URI" | "$GENERATOR" --smart > "$TMP/smart.json"
 "$SING_BOX" check -c "$TMP/smart.json"
 echo 'sing-box config OK: mixed smart + WireGuard endpoint'
+
+cargo test --manifest-path core/Cargo.toml --locked --test structured check_structured_with_sing_box -- --ignored
