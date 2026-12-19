@@ -9,6 +9,7 @@ private final class ClashStub: URLProtocol, @unchecked Sendable {
         var down: Set<String> = []
         var unavailable: Set<String> = []
         var slow: Set<String> = []
+        var slowPrimary = false
         var cloudflareOnly: Set<String> = []
         var rejectedSelections: Set<String> = []
         var selectionAttempts: [String] = []
@@ -81,10 +82,12 @@ private final class ClashStub: URLProtocol, @unchecked Sendable {
             client?.urlProtocolDidFinishLoading(self)
         }
         let path = url.pathComponents
-        if path.count == 4, Self.lock.withLock({ Self.state.slow.contains(path[2]) }) {
+        let stalled = path.count == 4 && url.absoluteString.contains("www.gstatic.com") &&
+            Self.lock.withLock { Self.state.slowPrimary }
+        if stalled || (path.count == 4 && Self.lock.withLock({ Self.state.slow.contains(path[2]) })) {
             let work = DispatchWorkItem(block: send)
             delayedResponse = work
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(500), execute: work)
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(stalled ? 1500 : 500), execute: work)
         } else {
             send()
         }
@@ -111,6 +114,14 @@ private final class ClashStub: URLProtocol, @unchecked Sendable {
 @main
 enum ClashMonitorFailoverTests {
     static func main() async throws {
+        try await withEngine(.init(slowPrimary: true)) { _, stats, _, _ in
+            let start = ContinuousClock.now
+            let result = await stats.probe("a")
+            let elapsed = start.duration(to: .now)
+            print("Slow primary, fast backup:", elapsed)
+            precondition(result == .reachable(42) && checks(of: "a") == 2 && elapsed < .seconds(1.4))
+        }
+        await boundedScan()
         try await localTimeout()
         try await transientFailure()
         try await manualFailure()
@@ -128,6 +139,39 @@ enum ClashMonitorFailoverTests {
         try await usesBackgroundRatingForFailover()
         try await skipsBackgroundChecksInLegacyMode()
         print("Smart Engine failover and background checks passed")
+    }
+
+    private static func boundedScan() async {
+        var running = 0
+        var peak = 0
+        var completed = Set<Int>()
+        var firstFinished = false
+        var refilled = false
+        await SmartEngine.scan(Array(0..<300), limit: 4, valid: { true }, probe: { index in
+            running += 1
+            peak = max(peak, running)
+            defer { running -= 1 }
+            if index == 0 {
+                try? await Task.sleep(for: .milliseconds(100))
+                firstFinished = true
+            } else if index >= 4 && !firstFinished {
+                refilled = true
+            }
+            await Task.yield()
+            return .reachable(index)
+        }) { index, result in
+            precondition(result == .reachable(index) && completed.insert(index).inserted)
+        }
+        precondition(peak <= 4 && running == 0 && refilled && completed.count == 300)
+
+        var valid = true
+        var recorded = 0
+        await SmartEngine.scan(Array(0..<300), limit: 4, valid: { valid },
+                               probe: { _ in .failed }) { _, _ in
+            recorded += 1
+            valid = false
+        }
+        precondition(recorded == 1)
     }
 
     private static func measuresInactivePointWithoutSwitching() async throws {

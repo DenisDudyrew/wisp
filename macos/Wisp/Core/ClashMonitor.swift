@@ -98,29 +98,50 @@ final class ClashMonitor: ObservableObject {
 
     func probe(_ tag: String) async -> Probe {
         guard let secret else { return .unavailable }
-        var uncertain = false
-        for target in Self.probeURLs {
-            guard isCurrent(secret) else { return .unavailable }
-            async let systemReachable = checkTraffic(target)
-            let outbound = await checkOutbound(tag, target: target)
-            guard isCurrent(secret) else { return .unavailable }
-            switch outbound {
-            case .reachable(let delay):
-                if await systemReachable, isCurrent(secret) {
-                    checkedAt[tag] = Date()
-                    if delays[tag] != delay { delays[tag] = delay }
-                    return .reachable(delay)
-                }
-            case .failed: break
-            case .unavailable: uncertain = true
+        // A slow check endpoint should not hold up an otherwise healthy tunnel.
+        // Match the system and outbound checks for the same URL before accepting it.
+        let result = await withTaskGroup(of: Probe?.self, returning: Probe.self) { group in
+            group.addTask { await self.verify(tag, target: Self.probeURLs[0], token: secret) }
+            group.addTask {
+                try? await Task.sleep(for: .milliseconds(400))
+                return nil
             }
+            var startedBackup = false
+            var uncertain = false
+            var completed = 0
+            for await answer in group {
+                guard isCurrent(secret) else { group.cancelAll(); return .unavailable }
+                if let answer {
+                    if case .reachable = answer { group.cancelAll(); return answer }
+                    if answer == .unavailable { uncertain = true }
+                    completed += 1
+                    if completed == Self.probeURLs.count { group.cancelAll(); break }
+                }
+                if !startedBackup {
+                    startedBackup = true
+                    group.addTask { await self.verify(tag, target: Self.probeURLs[1], token: secret) }
+                }
+            }
+            return uncertain ? .unavailable : .failed
         }
         guard isCurrent(secret) else { return .unavailable }
-        if !uncertain {
+        if result != .unavailable {
             checkedAt[tag] = Date()
-            delays[tag] = nil
+            if case .reachable(let delay) = result {
+                if delays[tag] != delay { delays[tag] = delay }
+            } else {
+                delays[tag] = nil
+            }
         }
-        return uncertain ? .unavailable : .failed
+        return result
+    }
+
+    private func verify(_ tag: String, target: URL, token: String) async -> Probe {
+        guard isCurrent(token) else { return .unavailable }
+        async let systemReachable = checkTraffic(target)
+        let outbound = await checkOutbound(tag, target: target)
+        guard case .reachable = outbound else { return outbound }
+        return await systemReachable ? outbound : .failed
     }
 
     func recordBackgroundProbe(_ result: Probe, for tag: String) {

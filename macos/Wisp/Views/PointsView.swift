@@ -24,7 +24,7 @@ private enum PointSortOrder: String, CaseIterable {
     }
 }
 
-private enum PointCountry {
+enum PointCountry {
     static let codes: [String: String] = {
         var result: [String: String] = [:]
         for code in Locale.Region.isoRegions.map(\.identifier) where code.count == 2 {
@@ -38,12 +38,15 @@ private enum PointCountry {
         return result
     }()
 
-    static func label(_ name: String) -> String {
+    static func code(_ name: String) -> String? {
         let flags = name.unicodeScalars.filter { (0x1F1E6...0x1F1FF).contains($0.value) }.prefix(2)
         let prefix = name.components(separatedBy: CharacterSet(charactersIn: "|·,/–—"))
             .first?.components(separatedBy: " - ").first?.trimmingCharacters(in: CharacterSet(charactersIn: " []")).lowercased() ?? ""
-        let code = flags.count == 2 ? flags.map { String(UnicodeScalar($0.value - 0x1F1E6 + 65)!) }.joined() : codes[prefix]
-        guard let code else { return "Не указана" }
+        return flags.count == 2 ? flags.map { String(UnicodeScalar($0.value - 0x1F1E6 + 65)!) }.joined() : codes[prefix]
+    }
+
+    static func label(_ name: String) -> String {
+        guard let code = code(name) else { return "Не указана" }
         return Locale(identifier: "ru").localizedString(forRegionCode: code) ?? code
     }
 }
@@ -194,6 +197,8 @@ struct PointsView: View {
         .overlay {
             if showSettings { SettingsView { showSettings = false } }
         }
+        .onAppear { handleSettingsRequest() }
+        .onChange(of: state.settingsRequested) { handleSettingsRequest() }
         .focusedSceneValue(\.wispSettings, openSettings)
         .sheet(isPresented: $showImport) {
             importSheet
@@ -209,6 +214,12 @@ struct PointsView: View {
                 secondaryButton: .cancel(Text("Отмена"))
             )
         }
+    }
+
+    private func handleSettingsRequest() {
+        guard state.settingsRequested else { return }
+        state.settingsRequested = false
+        openSettings()
     }
 
     private func openSettings() {
@@ -898,7 +909,7 @@ private struct SubscriptionProviderCard: View {
     }
 }
 
-private final class FilterAction: NSMenuItem {
+final class FilterAction: NSMenuItem {
     private let handler: () -> Void
 
     init(_ title: String, checked: Bool = false, action: @escaping () -> Void) {

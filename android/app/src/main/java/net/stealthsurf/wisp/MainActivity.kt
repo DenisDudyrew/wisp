@@ -268,7 +268,8 @@ private fun WispScreen() {
             return
         }
         if (offlineScan?.isActive == true || vpn.status.running) return
-        val points = profiles.points
+        val cellular = context.cellularDefault()
+        val points = profiles.points.filter { CheckPolicy.eligible(it.name, mode, cellular) }
         offlineScan = scope.launch {
             val groups = points.groupBy(TcpEndpoint::forPoint).filterKeys { it != null }
             val total = groups.values.sumOf { it.size }

@@ -95,31 +95,34 @@ The engine uses up to 64 checks per server and network from the last seven days.
 - [x] Move subscription warnings out of provider cards and show import and update feedback in pop-ups.
 - [ ] Compare recovery time, connection time and unwanted switches against 1.1.0 on real networks. Check error messages and skipped line numbers on both platforms.
 
-## After 1.2.0 · TikTok video
-
-- [ ] Create a 20–25 second vertical video with motion graphics, voiceover and captions. Show how Smart Engine 2.0 selects a server and Wisp connects to it on macOS and Android.
-- [ ] Show the [Wisp repository](https://github.com/DenisDudyrew/wisp) URL in the closing shot and include a link when publishing.
-
 <a id="v130"></a>
-## 1.3.0 · connection protection, network profiles and power
+## 1.3.0 · Performance and everyday controls
 
-- [ ] Add an optional kill switch with clear behavior during outages, network changes, manual stops and direct exceptions.
-- [ ] Associate local profiles with networks and make automatic switching opt-in.
-- [ ] Measure Android power and traffic use on small and 300-server subscriptions. Adjust checks for battery saver, mobile data and screen-off operation.
-- [ ] Add Mac menu bar status, exit, latency, throughput, controls, settings, feedback and quit. Offer optional menu bar speed.
-- [ ] Show the active profile and distinguish blocked traffic from a normal disconnect.
-
-Example profiles include home with LAN access, work with custom rules, public Wi-Fi with protection and mobile data with fewer background checks.
+- [x] Exclude Russian exits from automatic selection on Mac and Android. Share Smart Engine status with the Mac menu and scroll the server list after seven visible rows.
+- [x] Exclude LTE-labelled servers in Auto, Speed and Stability on Mac and on non-cellular Android networks. Keep all servers available for manual selection.
+- [x] On macOS, start the next manual probe as soon as a slot opens.
+- [x] On Android, adapt checks to connection stability, screen state, metered networks and power saving. Defer scheduled scans under these constraints and keep manual scans available.
+- [x] Add mode and server selection, ping, transfer rates, settings and quit to the Mac menu. Make menu bar download speed optional. Preserve the main window layout.
+- [x] On Mac, start the backup check after 400 ms if the primary stalls. Verify menu rendering and compare simulated checks, CPU time and memory with 1.2.0.
+- [ ] Measure end-to-end connection and scan times on real subscriptions, including 300 servers.
+- [ ] Measure Android battery use and traffic over 24 hours under comparable conditions.
+- [ ] Verify menu actions, Mac wake, Wi-Fi → LTE → Wi-Fi, unstable links and long sessions. Compare recovery times and unintended switches with 1.2.0 and fix regressions before release.
 
 <a id="v140"></a>
 ## 1.4.0 · updates, migration and onboarding
 
 - [ ] Compare the installed version with stable GitHub Releases. Show changes and let users choose when to download and install.
-- [ ] Export and restore modes, rules and profiles with an overwrite preview. Exclude secrets by default.
+- [ ] Export and restore modes and rules with an overwrite preview. Exclude secrets by default.
 - [ ] Add a welcome screen with explicit clipboard import, file import, Android QR scanning and subscription help.
 - [ ] Offer system, light, dark and AMOLED themes. Keep Lime as the default accent and offer Ocean, Lavender, Sunset and Mono. Add a motion preference. The update prompt should show changes and offer Download and Later.
 
 Acceptance requires migration without manually recreating rules.
+
+<a id="v150"></a>
+## 1.5.0 · Connection protection
+
+- [ ] Add an optional Kill Switch. Block traffic outside the VPN on unexpected disconnect until recovery or explicit user action. Explain manual disconnect, network changes and direct exceptions on each platform.
+- [ ] Distinguish blocked traffic from a stopped VPN and offer reconnection.
 
 <a id="v200"></a>
 ## 2.0.0 · Windows
@@ -129,6 +132,15 @@ Acceptance requires migration without manually recreating rules.
 - [ ] Clean up owned routes and DNS settings on stop and uninstall. Document platform differences.
 - [ ] Align [design tokens](UX.md), quality indicators and states while preserving native controls, keyboard access, screen readers and large text.
 
+## Backlog · no scheduled release
+
+- [ ] Network profiles for home, work, mobile data and public Wi-Fi. Allow opt-in automatic switching and show the active profile.
+
 ## What stays in place
 
 Keep native clients, Rust, sing-box, one-click connection and local history. Cloud accounts, telemetry, AI features and engine replacement are outside this plan. GitHub Actions builds remain manual pending a separate quota review in January 2027.
+
+## After 2.0.0 · TikTok video
+
+- [ ] Create a 20–25 second vertical video with motion graphics, voiceover and captions. Show how Smart Engine 2.0 selects a server and Wisp connects to it on macOS and Android.
+- [ ] Show the [Wisp repository](https://github.com/DenisDudyrew/wisp) URL in the closing shot and include a link when publishing.

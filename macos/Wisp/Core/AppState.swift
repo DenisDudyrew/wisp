@@ -28,6 +28,7 @@ final class AppState: ObservableObject {
     // Keep names saved in earlier builds.
     let aliases = UserDefaults.standard.dictionary(forKey: "subscriptionNames") as? [String: String] ?? [:]
     @Published private(set) var recent = UserDefaults.standard.stringArray(forKey: "recent") ?? []
+    @Published var settingsRequested = false
     @Published var configs: [ConfigStore.StoredConfig] = []
     @Published var subscriptions: [ConfigStore.StoredSubscription] = []
     @Published var selectedId: String? {
@@ -115,6 +116,12 @@ final class AppState: ObservableObject {
         Task { await synchronizeProfiles() }
     }
 
+    private var automaticPoints: [ConfigStore.StoredConfig] {
+        configs.filter { !VPNManager.excludedFromAutomatic($0.name) }
+    }
+
+    private let noAutomaticPointsMessage = "На Mac точки LTE и России доступны только вручную. Выбери точку или добавь другую."
+
     private func synchronizeProfiles() async {
         while connectionIsChanging {
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
@@ -124,6 +131,11 @@ final class AppState: ObservableObject {
         guard vpn.state.canDisconnect else { return }
         guard !configs.isEmpty, smartMode != .manual || selectedConfig != nil else {
             vpn.disconnect()
+            return
+        }
+        if smartMode != .manual && automaticPoints.isEmpty {
+            vpn.disconnect()
+            showToast(noAutomaticPointsMessage)
             return
         }
         let current = vpn.state == .on || vpn.sessionMode == nil ? activeConfig?.id : nil
@@ -201,7 +213,7 @@ final class AppState: ObservableObject {
         healthTask = Task { [weak self, engine] in
             if self?.vpn.sessionMode == nil, let route = await self?.stats.route(),
                let self, self.monitoredToken == token,
-               Set(route.points) != Set(self.configs.map(\.outboundTag)) {
+               Set(route.points) != Set((mode == .manual ? self.configs : self.automaticPoints).map(\.outboundTag)) {
                 self.pendingSync = true
                 Task { await self.synchronizeProfiles() }
                 return
@@ -267,40 +279,30 @@ final class AppState: ObservableObject {
         var delays = [String: Int]()
         var failed = Set<String>()
         var seen = Set<String>()
-        let points = configs.filter { seen.insert($0.outboundTag).inserted }
+        let points = (smartMode == .manual ? configs : automaticPoints).filter { seen.insert($0.outboundTag).inserted }
         let parallelism = token == nil ? 8 : 2
-        for start in stride(from: 0, to: points.count, by: parallelism) {
-            guard !Task.isCancelled, token == vpn.clashAPIToken, canMeasurePings else { return }
-            await withTaskGroup(of: (String, ClashMonitor.Probe).self) { group in
-                for point in points[start..<min(start + parallelism, points.count)] {
-                    group.addTask { [stats] in
-                        let tag = point.outboundTag
-                        if token != nil { return (tag, await stats.probeOutbound(tag)) }
-                        if ["WireGuard", "Hysteria2", "TUIC"].contains(point.protocolLabel)
-                            || point.rawUri.lowercased().hasPrefix("naive+quic://") {
-                            return (tag, .unavailable)
-                        }
-                        let delay = await LatencyProbe.measure(host: point.server, port: point.port)
-                        return (tag, delay.map(ClashMonitor.Probe.reachable) ?? .failed)
-                    }
-                }
-                for await (tag, result) in group {
-                    guard !Task.isCancelled, token == vpn.clashAPIToken, canMeasurePings else {
-                        group.cancelAll()
-                        return
-                    }
-                    switch result {
-                    case .reachable(let delay):
-                        measuredPings[tag] = delay
-                        delays[tag] = delay
-                    case .failed:
-                        measuredPings[tag] = nil
-                        failed.insert(tag)
-                    case .unavailable: continue
-                    }
-                    measuredAt[tag] = Date()
-                }
+        await SmartEngine.scan(points, limit: parallelism, valid: {
+            token == self.vpn.clashAPIToken && self.canMeasurePings
+        }, probe: { [stats] point in
+            if token != nil { return await stats.probeOutbound(point.outboundTag) }
+            if ["WireGuard", "Hysteria2", "TUIC"].contains(point.protocolLabel)
+                || point.rawUri.lowercased().hasPrefix("naive+quic://") {
+                return .unavailable
             }
+            let delay = await LatencyProbe.measure(host: point.server, port: point.port)
+            return delay.map(ClashMonitor.Probe.reachable) ?? .failed
+        }) { point, result in
+            let tag = point.outboundTag
+            switch result {
+            case .reachable(let delay):
+                measuredPings[tag] = delay
+                delays[tag] = delay
+            case .failed:
+                measuredPings[tag] = nil
+                failed.insert(tag)
+            case .unavailable: return
+            }
+            measuredAt[tag] = Date()
         }
         if let scanNetwork, !Task.isCancelled, token == vpn.clashAPIToken,
            scanNetwork == QualityHistoryStore.networkKey() {
@@ -511,6 +513,10 @@ final class AppState: ObservableObject {
 
     func changeMode(_ mode: SmartMode) async {
         guard canChangeConnectionSettings, mode != smartMode else { return }
+        if mode != .manual && !configs.isEmpty && automaticPoints.isEmpty {
+            showToast(noAutomaticPointsMessage)
+            return
+        }
         let previous = smartMode
         if mode == .manual && selectedConfig == nil && vpn.state.canDisconnect {
             showToast("Сначала выбери точку")
@@ -534,12 +540,19 @@ final class AppState: ObservableObject {
 
     private var rankedConfigId: String? {
         guard smartMode != .manual else { return nil }
-        let first = QualityHistoryStore.shared.ordered(configs.map(\.outboundTag), on: QualityHistoryStore.networkKey()).first
+        let first = QualityHistoryStore.shared.ordered(
+            automaticPoints.map(\.outboundTag), on: QualityHistoryStore.networkKey(),
+            mode: smartMode.rawValue, preferred: UserDefaults.standard.string(forKey: "autoPreferred")
+        ).first
         return configs.first { $0.outboundTag == first }?.id
     }
 
     func toggleConnection() async {
         guard canToggleConnection else { return }
+        if !vpn.state.canDisconnect && smartMode != .manual && automaticPoints.isEmpty {
+            showToast(noAutomaticPointsMessage)
+            return
+        }
         await vpn.toggle(rankedConfigId: vpn.state.canDisconnect ? nil : rankedConfigId)
     }
 
