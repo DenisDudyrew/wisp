@@ -96,14 +96,29 @@ final class VPNManager: ObservableObject {
         pollTask?.cancel()
     }
 
+    nonisolated static func mobileOnly(_ name: String) -> Bool {
+        name.range(of: #"(?i)(?<!\p{L})LTE(?!\p{L})"#, options: .regularExpression) != nil
+    }
+
+    nonisolated static func excludedFromAutomatic(_ name: String) -> Bool {
+        if mobileOnly(name) { return true }
+        let flag = name.unicodeScalars.filter { (0x1F1E6...0x1F1FF).contains($0.value) }.prefix(2)
+        if flag.count == 2 { return flag.elementsEqual("🇷🇺".unicodeScalars) }
+        return name.range(of: #"(?i)(?<!\p{L})(?:Россия|РФ|Russia|Russian Federation|RU|RUS)(?!\p{L})"#,
+                          options: .regularExpression) != nil
+    }
+
     private func connectionSettings(rankedConfigId: String?) -> ConnectionSettings? {
         let defaults = SharedConfig.sharedDefaults
         let mode = defaults.string(forKey: SharedConfig.DefaultsKey.smartMode) ?? "auto"
         let savedId = defaults.string(forKey: SharedConfig.DefaultsKey.selectedConfigId)
-        let rankedURI = mode == "manual" ? nil : rankedConfigId.flatMap { ConfigStore.shared.rawUri(for: $0) }
-        guard let selectedURI = rankedURI ?? savedId.flatMap({ ConfigStore.shared.rawUri(for: $0) }) else { return nil }
+        let points = ConfigStore.shared.loadAll().filter { mode == "manual" || !Self.excludedFromAutomatic($0.name) }
+        let requested = mode == "manual" ? savedId : rankedConfigId ?? savedId
+        guard let selectedURI = (points.first { $0.id == requested } ?? (mode == "manual" ? nil : points.first))?.rawUri else {
+            return nil
+        }
         return ConnectionSettings(
-            rawURIs: ConfigStore.shared.allRawUris(),
+            rawURIs: points.map(\.rawUri),
             selectedURI: selectedURI,
             mode: mode,
             // Legacy custom lists remain active. Empty custom lists route everything via VPN.

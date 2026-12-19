@@ -15,6 +15,15 @@ import java.net.Inet6Address
 import java.net.NetworkInterface as JavaNetworkInterface
 import java.security.MessageDigest
 
+private fun NetworkCapabilities?.cellularOnly(): Boolean =
+    this != null && hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+        !hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+
+internal fun android.content.Context.cellularDefault(): Boolean {
+    val manager = getSystemService(ConnectivityManager::class.java)
+    return manager.getNetworkCapabilities(manager.activeNetwork).cellularOnly()
+}
+
 internal class AndroidTunnel(
     private val vpn: WispVpnService,
     private val excludedPackages: Set<String>,
@@ -37,6 +46,8 @@ internal class AndroidTunnel(
 
     // A validated connection can return with the same network key after a radio outage.
     val linkChanges = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    fun isCellular() = underlying?.let { connectivity.getNetworkCapabilities(it) }.cellularOnly()
 
     fun isMetered() = underlying?.let { connectivity.getNetworkCapabilities(it) }
         ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true

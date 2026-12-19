@@ -234,38 +234,8 @@ struct ConnectView: View {
             .textSelection(.enabled)
     }
 
-    private var statusTitle: String {
-        if state.isApplyingConnectionSettings, vpnState == .connecting { return "Переподключение…" }
-        switch state.engine.phase {
-        case .preparing: return "Проверка туннеля…"
-        case .candidate(_, let index, let total, let retrying):
-            return retrying ? "Повтор \(index) из \(total)…" : "Поиск \(index) из \(total)…"
-        case .verifying(_, let retrying):
-            return retrying ? "Повтор проверки трафика…" : "Проверка трафика…"
-        case .waiting: return "Пауза перед повтором"
-        case nil: break
-        }
-        return switch vpnState {
-        case .off:
-            state.configs.isEmpty ? "Добавьте точку для подключения" : "Не подключено"
-        case .connecting: "Подключение…"
-        case .verifying: "Проверка трафика…"
-        case .on: "Подключено"
-        case .degraded: "Сбой VPN"
-        case .disconnecting: "Отключение…"
-        case .error: narrow ? "Ошибка VPN" : "Ошибка подключения"
-        }
-    }
-
-    private var statusColor: Color {
-        if state.engine.phase != nil { return Lime.amb }
-        return switch vpnState {
-        case .on: Lime.acid
-        case .connecting, .verifying, .degraded, .disconnecting: Lime.amb
-        case .off: Lime.textMuted
-        case .error: Color(hex: 0xF0B2A9)
-        }
-    }
+    private var statusTitle: String { state.connectionTitle(narrow: narrow) }
+    private var statusColor: Color { state.connectionColor }
 
     private var actionTitle: String {
         if state.isApplyingConnectionSettings, vpnState == .connecting { return "Переподключение…" }
@@ -299,5 +269,40 @@ private struct PowerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(isEnabled ? (configuration.isPressed ? 0.77 : 1) : 0.48)
+    }
+}
+
+extension AppState {
+    func connectionTitle(narrow: Bool) -> String {
+        if isApplyingConnectionSettings, vpn.state == .connecting { return "Переподключение…" }
+        switch engine.phase {
+        case .preparing: return "Проверка туннеля…"
+        case .candidate(_, let index, let total, let retrying):
+            return retrying ? "Повтор \(index) из \(total)…" : "Поиск \(index) из \(total)…"
+        case .verifying(_, let retrying):
+            return retrying ? "Повтор проверки трафика…" : "Проверка трафика…"
+        case .waiting: return "Пауза перед повтором"
+        case nil: break
+        }
+        return switch vpn.state {
+        case .off:
+            configs.isEmpty ? "Добавьте точку для подключения" : "Не подключено"
+        case .connecting: "Подключение…"
+        case .verifying: "Проверка трафика…"
+        case .on: "Подключено"
+        case .degraded: "Сбой VPN"
+        case .disconnecting: "Отключение…"
+        case .error: narrow ? "Ошибка VPN" : "Ошибка подключения"
+        }
+    }
+
+    var connectionColor: Color {
+        if engine.phase != nil { return Lime.amb }
+        return switch vpn.state {
+        case .on: Lime.acid
+        case .connecting, .verifying, .degraded, .disconnecting: Lime.amb
+        case .off: Lime.textMuted
+        case .error: Color(hex: 0xF0B2A9)
+        }
     }
 }

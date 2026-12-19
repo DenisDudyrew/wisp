@@ -63,7 +63,10 @@ struct ConfigStore {
     static let shared = Self()
     private let uris = ["test": "socks5://example.com:1080", "other": "socks5://example.org:1080"]
     func rawUri(for id: String) -> String? { uris[id] }
-    func allRawUris() -> [String] { Array(uris.values) }
+    struct StoredConfig { let id: String, name: String, rawUri: String }
+    func loadAll() -> [StoredConfig] {
+        uris.map { StoredConfig(id: $0.key, name: $0.key == "other" ? "NL LTE 2" : "Standard", rawUri: $0.value) }
+    }
 }
 
 @MainActor
@@ -76,6 +79,12 @@ struct HelperInstaller {
 @MainActor
 enum VPNManagerStateTests {
     static func main() async {
+        for name in ["LTE", "NL-lte_2", "🇳🇱 #1 LtE 1", "LTE2"] { precondition(VPNManager.mobileOnly(name)) }
+        for name in ["FILTER", "Wi-Fi", "ALTEA"] { precondition(!VPNManager.mobileOnly(name)) }
+        for name in ["🇷🇺 SMART-2 Россия", "🇷🇺 Moscow", "SMART-Россия [S+]", "RU-1", "Russia", "рф", "LTE"] {
+            precondition(VPNManager.excludedFromAutomatic(name), name)
+        }
+        for name in ["🇳🇱 RU", "Cyprus", "SMART-Швеция"] { precondition(!VPNManager.excludedFromAutomatic(name)) }
         let vpn = VPNManager.shared
         await vpn.connect()
         precondition(HelperClient.starts.last?.2 == "custom" && HelperClient.starts.last?.3 == false)
@@ -126,7 +135,7 @@ enum VPNManagerStateTests {
         precondition(HelperClient.starts.suffix(2).map { $0.1 } == ["auto", "manual"])
         precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "other"))
 
-        let switchedBack = await vpn.reconnect(rankedConfigId: "test")
+        let switchedBack = await vpn.reconnect(rankedConfigId: "other")
         precondition(switchedBack && vpn.sessionMode == "auto")
         precondition(HelperClient.starts.last?.0 == ConfigStore.shared.rawUri(for: "test"))
         HelperClient.rejectNextStart = true

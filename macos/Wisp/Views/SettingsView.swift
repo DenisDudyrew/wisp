@@ -77,6 +77,7 @@ private struct RoutingDraft: Equatable {
 }
 
 struct SettingsView: View {
+    @AppStorage("showMenuRate") private var showMenuRate = false
     var back: () -> Void = {}
     @State private var choosingMode = false
     @State private var checkDomain = false
@@ -126,6 +127,7 @@ struct SettingsView: View {
                                 state.showToast("Статистика сброшена")
                             }
                         }
+                        Toggle("Скорость загрузки в строке меню", isOn: $showMenuRate)
                         Toggle("Уведомлять о смене точки", isOn: $state.failoverNotifications)
                     }
                     section("Поддержка", "questionmark.circle") {

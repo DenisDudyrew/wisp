@@ -206,16 +206,24 @@ class WispVpnService : VpnService() {
         }
     }
 
+    private fun noEligiblePoints(): Nothing =
+        throw TunnelSettingsException("Нет подходящих точек. Россия доступна вручную, LTE — в мобильной сети или вручную.")
+
     private suspend fun runTunnel(ticket: Int, previousPoint: String?) {
         val settings = uiPreferences()
-        val nodes = withContext(Dispatchers.IO) { ProfileStore.load(this@WispVpnService).points }
-        if (nodes.isEmpty()) throw TunnelSettingsException("Добавь точку или подписку")
+        val profiles = withContext(Dispatchers.IO) { ProfileStore.load(this@WispVpnService).points }
+        if (profiles.isEmpty()) throw TunnelSettingsException("Добавь точку или подписку")
         val mode = settings.getString("mode", "auto") ?: "auto"
+        // Exclude Russian exits from the native selector even after a network change.
+        val nodes = profiles.filter { CheckPolicy.eligible(it.name, mode, cellular = true) }
         val ranked = mode != "manual" && nodes.size > 1
         val saved = settings.getString("selected-point", null)
-        val selected = nodes.firstOrNull { ranked && it.id == previousPoint }
-            ?: nodes.firstOrNull { it.id == saved }
-            ?: if (mode == "manual") throw TunnelSettingsException(SubscriptionUpdates.MISSING) else nodes.first()
+        val cellular = cellularDefault()
+        val initial = nodes.filter { CheckPolicy.eligible(it.name, mode, cellular) }
+        if (initial.isEmpty()) noEligiblePoints()
+        val selected = initial.firstOrNull { ranked && it.id == previousPoint }
+            ?: initial.firstOrNull { it.id == saved }
+            ?: if (mode == "manual") throw TunnelSettingsException(SubscriptionUpdates.MISSING) else initial.first()
         val excluded = settings.getStringSet("excluded-packages", emptySet()).orEmpty().toSet() - packageName
         val platform = AndroidTunnel(this, excluded)
         val secret = UUID.randomUUID().toString()
@@ -322,13 +330,12 @@ class WispVpnService : VpnService() {
         platform: AndroidTunnel,
         clash: ClashClient,
     ): Unit = coroutineScope {
-        val interval = when (mode) {
-            "speed" -> 8_000L
-            "stability", "manual" -> 20_000L
-            else -> 10_000L
-        }
+        val power = getSystemService(android.os.PowerManager::class.java)
+        fun canScan() = CheckPolicy.allowScan(power.isInteractive, power.isPowerSaveMode, platform.isMetered())
         val ratings = PointRatings(this@WispVpnService)
         val byId = nodes.associateBy { it.id }
+        val nonCellular = nodes.filter { CheckPolicy.eligible(it.name, mode, false) }
+        fun candidatesForLink() = if (platform.isCellular()) nodes else nonCellular
         var active: ConfigInfo? = null
         var routeTag: String? = selected.id
         var preferred = previousPoint
@@ -347,25 +354,27 @@ class WispVpnService : VpnService() {
                 if (result != null || platform.networkKey() != network) return result
                 if (retry && attempt == 0) {
                     publish(ticket, if (lastGood == null) VpnStatus.SEARCHING else VpnStatus.RECOVERING, point, "Повторяем проверку")
+                    workingSince = SystemClock.elapsedRealtime()
                     delay(300)
                 }
             }
             return null
         }
 
-        fun scanPoints() {
+        fun scanPoints(scheduled: Boolean = false) {
             val scanNetwork = network ?: return
             if (active == null || scan?.isActive == true) return
+            val targets = candidatesForLink()
             scan = launch {
                 val passing = mutableMapOf<String, Int>()
                 val failing = mutableSetOf<String>()
                 var completed = 0
-                mutableState.update { it.copy(probeProgress = ProbeProgress(0, nodes.size)) }
+                mutableState.update { it.copy(probeProgress = ProbeProgress(0, targets.size)) }
                 try {
-                    probePoints(nodes, parallelism = 10) { point ->
+                    probePoints(targets, parallelism = 10) { point ->
                         point.id to clash.probePoint(point.id)
                     }.collect { (tag, result) ->
-                        if (epoch != ticket || platform.networkKey() != scanNetwork || active == null) {
+                        if (epoch != ticket || platform.networkKey() != scanNetwork || active == null || (scheduled && !canScan())) {
                             currentCoroutineContext().cancel()
                             return@collect
                         }
@@ -380,7 +389,7 @@ class WispVpnService : VpnService() {
                                 else it.pings + (tag to (result as? ClashClient.PointProbe.Reachable)?.milliseconds)
                             it.copy(pings = pings,
                                 measuredAt = if (pings === it.pings) it.measuredAt else it.measuredAt + (tag to System.currentTimeMillis()),
-                                probeProgress = ProbeProgress(completed, nodes.size))
+                                probeProgress = ProbeProgress(completed, targets.size))
                         }
                     }
                     if (platform.networkKey() == scanNetwork && active != null) {
@@ -411,6 +420,13 @@ class WispVpnService : VpnService() {
                     continue
                 }
 
+                val eligible = candidatesForLink()
+                if (eligible.isEmpty()) noEligiblePoints()
+                if (active != null && active !in eligible) {
+                    scan?.cancel()
+                    active = null
+                    workingSince = 0
+                }
                 val previouslyActive = active
                 if (previouslyActive != null) {
                     val elapsed = verify(previouslyActive, retry = true)
@@ -422,10 +438,15 @@ class WispVpnService : VpnService() {
                             measuredAt = it.measuredAt + (previouslyActive.id to System.currentTimeMillis())) }
                         publish(ticket, VpnStatus.CONNECTED, previouslyActive)
                         if (now >= nextScan) {
-                            if (!platform.isMetered()) scanPoints()
-                            nextScan = now + POINT_SCAN_INTERVAL_MS
+                            if (canScan()) {
+                                scanPoints(scheduled = true)
+                                nextScan = now + POINT_SCAN_INTERVAL_MS
+                            } else {
+                                nextScan = now + 15 * 60_000L
+                            }
                         }
-                        delay(interval)
+                        delay(CheckPolicy.interval(mode, now - workingSince, power.isInteractive,
+                            power.isPowerSaveMode, platform.isMetered()))
                         continue
                     }
                     scan?.cancel()
@@ -436,7 +457,7 @@ class WispVpnService : VpnService() {
                 val ordered = if (ranked) {
                     val key = network
                     val preference = uiPreferences().getString("autoPreferred", null)
-                    withContext(Dispatchers.Default) { ratings.order(nodes.map { it.id }, key, mode, preference) }
+                    withContext(Dispatchers.Default) { ratings.order(eligible.map { it.id }, key, mode, preference) }
                 } else listOf(selected.id)
                 val first = preferred?.takeIf { it in ordered }
                 preferred = null
@@ -475,6 +496,7 @@ class WispVpnService : VpnService() {
                     val point = byId.getValue(tag)
                     val progress = if (ranked) "Точка ${index + 1} из ${candidates.size}" else "Проверяем трафик"
                     publish(ticket, if (lastGood == null) VpnStatus.SEARCHING else VpnStatus.RECOVERING, point, progress)
+                    if (point !in candidatesForLink()) break
                     if (routeTag != tag) {
                         if (!withContext(Dispatchers.IO) { clash.select(tag) }) continue
                         routeTag = tag
@@ -523,7 +545,7 @@ class WispVpnService : VpnService() {
                     }
                     delay(1_500)
                 } else {
-                    delay(interval)
+                    delay(CheckPolicy.interval(mode, 0, power.isInteractive, power.isPowerSaveMode, platform.isMetered()))
                 }
             }
         }

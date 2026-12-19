@@ -219,30 +219,47 @@ final class SmartEngine: ObservableObject {
         }
     }
 
+    // Refill each slot immediately, without waiting for the slowest peer in a batch.
+    static func scan<Point>(_ points: [Point], limit: Int, valid: () -> Bool,
+                            probe: @escaping @MainActor (Point) async -> ClashMonitor.Probe,
+                            record: (Point, ClashMonitor.Probe) -> Void) async {
+        guard !Task.isCancelled, valid() else { return }
+        await withTaskGroup(of: (Int, ClashMonitor.Probe).self) { group in
+            var next = 0
+            func enqueue() {
+                guard next < points.count else { return }
+                let index = next
+                next += 1
+                group.addTask { (index, await probe(points[index])) }
+            }
+            for _ in 0..<min(limit, points.count) { enqueue() }
+            for await (index, result) in group {
+                guard !Task.isCancelled, valid() else {
+                    group.cancelAll()
+                    return
+                }
+                record(points[index], result)
+                enqueue()
+            }
+        }
+    }
+
     private func checkPoints(_ points: [String], on network: String, token: String) async {
         let tags = Set(points).sorted()
         let parallelism = 4
         var delays = [String: Int]()
         var reachable = Set<String>()
         var failed = Set<String>()
-        for start in stride(from: 0, to: tags.count, by: parallelism) {
-            guard isBackgroundCheckCurrent(on: network, token: token) else { return }
-            await withTaskGroup(of: (String, ClashMonitor.Probe).self) { group in
-                for tag in tags[start..<min(start + parallelism, tags.count)] {
-                    group.addTask { (tag, await self.checkPoint(tag, on: network, token: token)) }
-                }
-                for await (tag, result) in group {
-                    guard isBackgroundCheckCurrent(on: network, token: token) else {
-                        group.cancelAll()
-                        break
-                    }
-                    stats.recordBackgroundProbe(result, for: tag)
-                    switch result {
-                    case .reachable(let ping): reachable.insert(tag); delays[tag] = ping
-                    case .failed: failed.insert(tag)
-                    case .unavailable: break
-                    }
-                }
+        await Self.scan(tags, limit: parallelism, valid: {
+            self.isBackgroundCheckCurrent(on: network, token: token)
+        }, probe: { tag in
+            await self.checkPoint(tag, on: network, token: token)
+        }) { tag, result in
+            stats.recordBackgroundProbe(result, for: tag)
+            switch result {
+            case .reachable(let ping): reachable.insert(tag); delays[tag] = ping
+            case .failed: failed.insert(tag)
+            case .unavailable: break
             }
         }
         guard isBackgroundCheckCurrent(on: network, token: token) else { return }

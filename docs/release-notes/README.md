@@ -2,6 +2,7 @@
 
 [English](../en/release-notes/) · [Последний релиз](https://github.com/DenisDudyrew/wisp/releases/latest)
 
+- [Wisp 1.3.0 · Меню Mac и выбор точек по сети](RELEASE_NOTES_v1.3.0.md)
 - [Wisp 1.2.0 · Smart Engine 2.0](RELEASE_NOTES_v1.2.0.md)
 - [Wisp 1.1.0 · Раздельное туннелирование](RELEASE_NOTES_v1.1.0.md)
 - [Wisp 1.0.8 · DNS и проверка соединения на Mac](RELEASE_NOTES_v1.0.8.md)
