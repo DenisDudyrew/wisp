@@ -2,6 +2,8 @@
 
 [Русский](../README.md) · [Documentation](README.md) · [Platform status](STATUS.md)
 
+See the [release index](release-notes/) for 1.2.0 onward, including [Windows RC7](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) and [Smart Engine 3.0](SMART-ENGINE.md).
+
 ## 1.1.0
 
 [Split tunneling, Android app exclusions and macOS tunnel cleanup](release-notes/RELEASE_NOTES_v1.1.0.md)

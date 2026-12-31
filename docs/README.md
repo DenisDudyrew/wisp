@@ -1,14 +1,20 @@
 # Документация Wisp
 
-[English](en/README.md) · [На главную](../README.md) · [Скачать Wisp](https://github.com/DenisDudyrew/wisp/releases/latest)
+[English](en/README.md) · [На главную](../README.md) · [Все выпуски](https://github.com/DenisDudyrew/wisp/releases)
 
 ## Как начать
 
-1. Выбери платформу — [macOS](INSTALL-macOS.md), [Android](../android/README.md) или [экспериментальная Windows](Windows.md).
+1. Выбери платформу — [macOS](INSTALL-macOS.md), [Android](../android/README.md) или [Windows 10 и 11 x64 · RC7](Windows.md).
 2. Добавь ссылку на точку или HTTPS-подписку своего провайдера. Wisp не выдаёт доступ к серверам.
-3. Подключись в режиме «Авто». Дождись подтверждения трафика. Если нужен конкретный выход, выбери его и включи «Вручную».
+3. Подключись в режиме «Авто». Дождись подтверждения трафика. Если нужен конкретный выход, сначала включи «Вручную», затем выбери сервер.
 
-## Как устроен клиент
+## Как работает Wisp
+
+- [Smart Engine 3.0](SMART-ENGINE.md) — выбор точки, проверка резерва и сравнение скорости.
+- [Схемы приложения](DIAGRAMS.md) — запуск туннеля, обновление подписок и путь трафика.
+- [Установка и обновление Windows RC7](Windows.md) · [Скачать EXE](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.1-windows-rc7/Wisp-1.5.1-Windows-x64-Setup.exe)
+
+## Публичные исходники
 
 - [Разработка, структура проекта и схемы работы](DEVELOPMENT.md)
 - [Статус платформ](STATUS.md) и [план развития](PLAN.md)

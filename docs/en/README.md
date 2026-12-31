@@ -6,11 +6,16 @@
 
 - [Install and update on macOS](INSTALL-macOS.md)
 - [Install and configure Android, widgets and notifications](Android.md)
-- [Build the experimental Windows client](../../windows/README.md)
+- [Install or update Windows RC7](../../windows/README.md)
 - [Understand connection states, server selection and latency](UX.md)
 - [Check platform support and outstanding tests](STATUS.md)
 
-## Development
+## How Wisp works
+
+- [Smart Engine 3.0](SMART-ENGINE.md) covers server choice, recovery and throughput comparisons.
+- [Application diagrams](DIAGRAMS.md) show tunnel startup, subscription refresh and traffic routing.
+
+## Public source code
 
 - [Development workflow and repository layout](DEVELOPMENT.md)
 - [System architecture, Smart Engine, routing and DNS](ARCHITECTURE.md)

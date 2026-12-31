@@ -1,7 +1,10 @@
 # История версий Wisp
 
-[English](../en/release-notes/) · [Последний релиз](https://github.com/DenisDudyrew/wisp/releases/latest)
+[English](../en/release-notes/) · [Стабильный релиз](https://github.com/DenisDudyrew/wisp/releases/latest)
 
+- [1.5.1 RC7 · Предварительный выпуск Windows x64](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) · [Установка](../Windows.md)
+- [1.5.0 · Smart Engine 3.0 и восстановление связи на macOS и Android](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · [Принцип работы](../SMART-ENGINE.md)
+- [1.4.0 · Обновления, первый запуск и QR-коды на Android](https://github.com/DenisDudyrew/wisp/releases/tag/v1.4.0)
 - [Wisp 1.3.0 · Меню Mac и выбор точек по сети](RELEASE_NOTES_v1.3.0.md)
 - [Wisp 1.2.0 · Smart Engine 2.0](RELEASE_NOTES_v1.2.0.md)
 - [Wisp 1.1.0 · Раздельное туннелирование](RELEASE_NOTES_v1.1.0.md)

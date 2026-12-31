@@ -4,6 +4,10 @@
 
 The round power button sits at the top of the server list. As you scroll, a compact action appears in the header. The add button stays at the bottom. On macOS you can also use the menu bar. Android offers widgets and a Quick Settings tile.
 
+## Windows RC7
+
+Right-click the tray icon to change mode. In automatic modes clicking a server opens its actions. Choose Manual to change the active server. Closing the window keeps the tunnel running. Use **Выход из Wisp** in the tray to quit. [Main window and tray screenshots](../../windows/README.md#controls)
+
 ## Reading the connection state
 
 | State | What to expect |

@@ -2,7 +2,7 @@
 
 [Русский](../PLAN.md) · [Platform status](STATUS.md) · [Latest release](https://github.com/DenisDudyrew/wisp/releases/latest)
 
-The goal is to import a subscription, turn the VPN on once and let Wisp recover as networks change. Users should always be able to tell where their traffic goes. The project owner completed daily-use acceptance of 1.0.6 on Mac and Android. Windows remains experimental.
+The goal is to import a subscription, turn the VPN on once and let Wisp recover as networks change. Users should always be able to tell where their traffic goes. The project owner completed daily-use acceptance of 1.0.6 on Mac and Android. [Windows RC7](../../windows/README.md) is available as a prerelease.
 
 Use the [Android reference](../mockups/android.png) to design new flows, then adapt controls to each platform. Keep the 1.0.6 Mac window layout, default size and resizing behavior. The [menu bar concept](../mockups/menu.png) is a future direction. Dates for future releases are open.
 
@@ -142,8 +142,10 @@ Keep Wisp’s visual identity consistent across macOS and Android with the signa
 <a id="v200"></a>
 ## 2.0.0 · Windows
 
-- [ ] Build a Windows 10 and 11 x64 installer with update and rollback. Separate tunnel management from the UI.
-- [ ] Bring subscription import, Smart Engine, routing, diagnostics and recovery to Windows.
+- [x] Publish a Windows 10 and 11 x64 prerelease installer.
+- [ ] Verify updates and rollback. Separate tunnel management from the UI.
+- [x] Bring subscription import, Smart Engine, routing and diagnostics to Windows.
+- [ ] Verify recovery after sleep and network changes on live VPN connections.
 - [ ] Clean up owned routes and DNS settings on stop and uninstall. Document platform differences.
 - [ ] Align [design tokens](UX.md), quality indicators and states while preserving native controls, keyboard access, screen readers and large text.
 

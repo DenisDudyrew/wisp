@@ -2,6 +2,8 @@
 
 [Русский](../ARCHITECTURE.md) · [Documentation](README.md) · [Security boundaries](SECURITY.md)
 
+For published builds, see [Smart Engine 3.0](SMART-ENGINE.md) and [application diagrams](DIAGRAMS.md). The implementation details below describe the earlier public source snapshot.
+
 Wisp uses Rust to parse profiles and generate sing-box configuration. The native clients manage subscriptions, connection state and server ranking. sing-box handles network traffic.
 
 ## Components and trust boundaries
@@ -62,31 +64,33 @@ sequenceDiagram
     actor User
     participant App as Wisp
     participant Helper as Root helper
-    participant Box as sing-box
+    participant Tunnel as sing-box
     User->>App: Connect
     App->>Helper: Profiles, mode and domain rules over XPC
     Helper->>Helper: Validate input and generate JSON
-    Helper->>Box: Start TUN
+    Helper->>Tunnel: Start TUN
     alt Startup fails
         Helper-->>App: Error
         App-->>User: Report failure
     else Process started
         Helper-->>App: Session and API token
         par Check exit
-            App->>Box: Probe selected server via Clash API
+            App->>Tunnel: Probe selected server via Clash API
         and Check system traffic
             App->>App: Send HTTPS request
         end
         App-->>User: Show result and keep disconnect available
         User->>App: Disconnect
         App->>Helper: Stop session
-        Helper->>Box: SIGTERM
+        Helper->>Tunnel: SIGTERM
     end
 ```
 
 The local API listens on `127.0.0.1:19090` with a per-session token. Wisp verifies both the selected exit and a system HTTPS request. The expected response is HTTP 204. A second operator provides a fallback probe. A delayed response from an old session cannot validate a new one.
 
 ## Smart Engine
+
+For releases from 1.5.0 onward, see [selection and recovery](SMART-ENGINE.md). The ratings and intervals below apply to the earlier implementation.
 
 Automatic modes use a selector for multiple servers. On Mac the local rating ranges from 1 to 5 and starts at 3. Ties favor the least recently checked server. History is scoped to the primary network service and gateway. Manual mode checks only the chosen server.
 

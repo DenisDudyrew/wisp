@@ -4,6 +4,12 @@
 
 Profile links and subscription URLs can contain passwords, UUIDs and access tokens. The local API also uses a session secret. Treat provider input as untrusted and remove raw URIs, credentials and tokens from reports.
 
+## Windows 1.5.1 RC7
+
+The [Windows installer](../../windows/README.md#verify) is unsigned. The client runs with administrator privileges and starts sing-box as a separate process. RC7 has no separate privileged service. Wisp protects stored profiles with Windows DPAPI for the signed-in user. Uninstalling the app leaves that user's profiles and settings in `%LOCALAPPDATA%\Wisp`.
+
+Diagnostics are opt-in. The log groups individual connection errors by category and count. Review reports before sharing them and keep subscription links and activation codes private.
+
 ## macOS
 
 | Boundary | Control | Remaining exposure |

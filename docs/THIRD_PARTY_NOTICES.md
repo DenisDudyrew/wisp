@@ -2,6 +2,10 @@
 
 Wisp application and shared-core source code are licensed under the MIT License in [`LICENSE`](../LICENSE).
 
+## Windows RC7
+
+The [Windows prerelease](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) includes Inter 4.1 (Regular, Medium, SemiBold and Bold) by The Inter Project Authors. See the [Inter release](https://github.com/rsms/inter/releases/tag/v4.1) and the SIL Open Font License 1.1 in `Licenses/Inter.txt` under the installation directory. The same directory contains notices for .NET, Windows Desktop, Rust dependencies and sing-box.
+
 ## sing-box
 
 The macOS installer bundles the unmodified `sing-box` command-line program as a separate process. Wisp pins sing-box `v1.14.6`, upstream commit [`a713aee3058f97f3facc98e85244a3e73c82dca1`](https://github.com/SagerNet/sing-box/commit/a713aee3058f97f3facc98e85244a3e73c82dca1). sing-box is licensed under GNU GPL version 3 or (at your option) any later version; its upstream license text is included in the installed app at `Wisp.app/Contents/Resources/Licenses/`.
