@@ -10,13 +10,13 @@ VPN-клиент для **Windows, macOS и Android**. Добавь ссылку
 
 | Устройство | Скачать | Установка |
 | --- | --- | --- |
-| Windows 10 и 11 · x64 | [EXE · 1.5.1 RC7](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.1-windows-rc7/Wisp-1.5.1-Windows-x64-Setup.exe) · предварительная | [Установка и обновление](docs/Windows.md) |
+| Windows 10 и 11 · x64 | [EXE · 1.5.1](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.1/Wisp-1.5.1-Windows-x64-Setup.exe) · стабильная | [Установка и обновление](docs/Windows.md) |
 | macOS 14+ · Apple Silicon | [PKG · 1.5.0](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.0/Wisp-macOS-1.5.0-build122-arm64.pkg) · стабильная | [Инструкция для Mac](docs/INSTALL-macOS.md) |
 | Android 8+ · ARM64 и x86_64 | [APK · 1.5.0](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.0/Wisp-Android-1.5.0-build25.apk) · стабильная | [Инструкция для Android](android/README.md#установка-и-обновление) |
 
 **Windows** — установщик пока без цифровой подписи. [Сверь SHA-256](docs/Windows.md#verify) перед запуском. Для установки и работы VPN нужны права администратора.
 
-[Выпуск Windows RC7](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) · [Стабильный выпуск для Mac и Android](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · [Все версии](https://github.com/DenisDudyrew/wisp/releases)
+[Выпуск Windows 1.5.1](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1) · [Стабильный выпуск для Mac и Android](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · [Все версии](https://github.com/DenisDudyrew/wisp/releases)
 
 ## Первое подключение
 

@@ -22,7 +22,7 @@ flowchart TB
     R -.-> E
 ```
 
-On macOS, the app communicates with a helper over XPC. On Android, a service controls the VPN interface through the system API. On Windows RC7, the elevated client starts separate Rust and sing-box processes. Wisp checks that traffic passes after startup. [How recovery works](SMART-ENGINE.md#recovery).
+On macOS, the app communicates with a helper over XPC. On Android, a service controls the VPN interface through the system API. On Windows 1.5.1, the elevated client starts separate Rust and sing-box processes. Wisp checks that traffic passes after startup. [How recovery works](SMART-ENGINE.md#recovery).
 
 ## Why an old server may survive a refresh
 
@@ -60,4 +60,4 @@ flowchart TD
 
 For example, with selected destinations only, Wisp sends the listed destinations through the VPN. Other sites receive direct connections and see your network’s public IP. Local network access is a separate setting. In Windows, open **Настройки → Безопасность → Проверить маршрут сайта** and enter a domain. IP-based rules may produce a different result after DNS resolution.
 
-[Architecture of the source snapshot](ARCHITECTURE.md) · [Windows RC7](../../windows/README.md)
+[Architecture of the source snapshot](ARCHITECTURE.md) · [Windows 1.5.1](../../windows/README.md)

@@ -2,7 +2,7 @@
 
 [Русский](../README.md) · [Documentation](README.md) · [Platform status](STATUS.md)
 
-See the [release index](release-notes/) for 1.2.0 onward, including [Windows RC7](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) and [Smart Engine 3.0](SMART-ENGINE.md).
+See the [release index](release-notes/) for 1.2.0 onward, including [Windows 1.5.1](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1) and [Smart Engine 3.0](SMART-ENGINE.md).
 
 ## 1.1.0
 

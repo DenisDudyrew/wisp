@@ -2,7 +2,7 @@
 
 [Документация](README.md)
 
-Здесь описана сборка открытой версии. Для актуальных выпусков см. [Smart Engine 3.0](SMART-ENGINE.md), [схемы приложения](DIAGRAMS.md) и [установку Windows RC7](Windows.md).
+Здесь описана сборка открытой версии. Для актуальных выпусков см. [Smart Engine 3.0](SMART-ENGINE.md), [схемы приложения](DIAGRAMS.md) и [установку Windows 1.5.1](Windows.md).
 
 ```bash
 cargo test --manifest-path core/Cargo.toml --locked

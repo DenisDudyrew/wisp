@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | macOS 14+, Apple Silicon | [1.5.0](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · PKG 122 | System tunnel, menu bar controls, subscriptions, domain rules, Smart Engine |
 | Android 8+, arm64-v8a and x86_64 | [1.5.0](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · APK 25 | VPN service, subscriptions, automatic selection, domain rules, notifications, widgets and Quick Settings |
-| [Windows 10/11 x64](../../windows/README.md) | [1.5.1 RC7](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) · prerelease | EXE installer, tray controls, subscriptions, routing and Smart Engine |
+| [Windows 10/11 x64](../../windows/README.md) | [1.5.1](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1) · stable | EXE installer, tray controls, subscriptions, routing, Smart Engine and refreshed UI |
 
 ## Current releases
 
@@ -42,6 +42,6 @@ Checks include 32 Rust tests, macOS import, fetch policy, helper lifecycle, VPN 
 
 ## Limits
 
-Direct destinations can see the network's public IP. The macOS package lacks Developer ID signing and notarization. Windows RC7 is unsigned. Live TUN operation and recovery after sleep need further testing.
+Direct destinations can see the network's public IP. The macOS package lacks Developer ID signing and notarization. Windows 1.5.1 is unsigned. Live TUN operation and recovery after sleep need further testing.
 
 [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Roadmap](PLAN.md)

@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-This guide covers the public source snapshot. For the published apps, see [Smart Engine 3.0](SMART-ENGINE.md), [application diagrams](DIAGRAMS.md) and [Windows RC7](../../windows/README.md).
+This guide covers the public source snapshot. For the published apps, see [Smart Engine 3.0](SMART-ENGINE.md), [application diagrams](DIAGRAMS.md) and [Windows 1.5.1](../../windows/README.md).
 
 ```sh
 cargo test --manifest-path core/Cargo.toml --locked

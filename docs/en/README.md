@@ -6,7 +6,7 @@
 
 - [Install and update on macOS](INSTALL-macOS.md)
 - [Install and configure Android, widgets and notifications](Android.md)
-- [Install or update Windows RC7](../../windows/README.md)
+- [Install or update Windows 1.5.1](../../windows/README.md)
 - [Understand connection states, server selection and latency](UX.md)
 - [Check platform support and outstanding tests](STATUS.md)
 

@@ -33,7 +33,7 @@ flowchart TD
 
 Sorting, searching, favoriting and pinning change how you browse the list. Setting a preferred server in Auto affects the next selection. Wisp keeps a healthy session running when the preferred server comes back online.
 
-In [Windows RC7](../../windows/README.md), selecting a row in an automatic mode opens its actions. Switch to **Manual** first to change the server, including from the tray.
+In [Windows 1.5.1](../../windows/README.md), selecting a row in an automatic mode opens its actions. Switch to **Manual** first to change the server, including from the tray.
 
 ## Recovery
 

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | macOS 14+ · Apple Silicon | [1.5.0](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · PKG 122 | Системный туннель, управление из строки меню, подписки, доменные правила и Smart Engine |
 | Android 8+ · arm64-v8a и x86_64 | [1.5.0](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · APK 25 | Системный VPN, подписки, автоматический выбор точек, доменные правила, уведомления, виджеты и плитка быстрых настроек |
-| [Windows 10/11 x64](Windows.md) | [1.5.1 RC7](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) · предварительная | Установщик EXE, трей, подписки, маршрутизация и Smart Engine |
+| [Windows 10/11 x64](Windows.md) | [1.5.1](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1) · стабильная | Установщик EXE, трей, подписки, маршрутизация, Smart Engine и обновлённый интерфейс |
 
 ## Текущие выпуски
 
@@ -48,4 +48,4 @@
 
 - При прямом маршруте сайт видит публичный IP сети пользователя. [Маршрутизация и DNS](ARCHITECTURE.md)
 - На Mac приложение и helper подписаны ad-hoc. PKG распространяется без Developer ID и нотариализации. [Установка и обновление](INSTALL-macOS.md)
-- Установщик Windows RC7 пока без цифровой подписи. Проверка TUN на реальных сетях и восстановления после сна продолжается.
+- Установщик Windows 1.5.1 без цифровой подписи. Проверка TUN на реальных сетях и восстановления после сна продолжается.

@@ -2,7 +2,7 @@
 
 [English](../en/release-notes/) · [Стабильный релиз](https://github.com/DenisDudyrew/wisp/releases/latest)
 
-- [1.5.1 RC7 · Предварительный выпуск Windows x64](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) · [Установка](../Windows.md)
+- [1.5.1 · Стабильный выпуск для Windows x64](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1) · [Установка](../Windows.md)
 - [1.5.0 · Smart Engine 3.0 и восстановление связи на macOS и Android](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · [Принцип работы](../SMART-ENGINE.md)
 - [1.4.0 · Обновления, первый запуск и QR-коды на Android](https://github.com/DenisDudyrew/wisp/releases/tag/v1.4.0)
 - [Wisp 1.3.0 · Меню Mac и выбор точек по сети](RELEASE_NOTES_v1.3.0.md)

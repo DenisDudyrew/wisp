@@ -2,9 +2,9 @@
 
 Wisp application and shared-core source code are licensed under the MIT License in [`LICENSE`](../LICENSE).
 
-## Windows RC7
+## Windows 1.5.1
 
-The [Windows prerelease](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) includes Inter 4.1 (Regular, Medium, SemiBold and Bold) by The Inter Project Authors. See the [Inter release](https://github.com/rsms/inter/releases/tag/v4.1) and the SIL Open Font License 1.1 in `Licenses/Inter.txt` under the installation directory. The same directory contains notices for .NET, Windows Desktop, Rust dependencies and sing-box.
+The [Windows release](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1) includes Onest (Regular, Medium, SemiBold and Bold) by The Onest Project Authors. See the [Onest project](https://github.com/googlefonts/onest) and the SIL Open Font License 1.1 in `Licenses/Onest.txt` under the installation directory. The same directory contains notices for .NET, Windows Desktop, Rust dependencies and sing-box. The installer window embeds Onest Regular and Bold as well.
 
 ## sing-box
 

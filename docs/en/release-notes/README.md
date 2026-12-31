@@ -2,7 +2,7 @@
 
 [Русский](../../release-notes/) · [Earlier versions](../CHANGELOG.md)
 
-- [1.5.1 RC7 · Windows x64 prerelease](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) · [Install and update](../../../windows/README.md)
+- [1.5.1 · Windows x64 stable release](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1) · [Install and update](../../../windows/README.md)
 - [1.5.0 · Smart Engine 3.0 and recovery on macOS and Android](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · [How it works](../SMART-ENGINE.md)
 - [1.4.0 · Updates, onboarding and Android QR codes](https://github.com/DenisDudyrew/wisp/releases/tag/v1.4.0)
 - [Wisp 1.3.0 · Menu bar controls and smarter server selection](RELEASE_NOTES_v1.3.0.md)

@@ -10,13 +10,13 @@ A VPN client for **Windows, macOS and Android**. Add your provider’s subscript
 
 | Device | Download | Installation |
 | --- | --- | --- |
-| Windows 10 and 11 · x64 | [EXE · 1.5.1 RC7](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.1-windows-rc7/Wisp-1.5.1-Windows-x64-Setup.exe) · prerelease | [Install or update](windows/README.md) |
+| Windows 10 and 11 · x64 | [EXE · 1.5.1](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.1/Wisp-1.5.1-Windows-x64-Setup.exe) · stable | [Install or update](windows/README.md) |
 | macOS 14+ · Apple silicon | [PKG · 1.5.0](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.0/Wisp-macOS-1.5.0-build122-arm64.pkg) · stable | [Mac guide](docs/en/INSTALL-macOS.md) |
 | Android 8+ · ARM64 and x86_64 | [APK · 1.5.0](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.0/Wisp-Android-1.5.0-build25.apk) · stable | [Android guide](docs/en/Android.md) |
 
 **Windows** — the installer is unsigned. [Check its SHA-256](windows/README.md#verify) before running it. Installation and VPN operation require administrator access.
 
-[Windows RC7 release](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1-windows-rc7) · [Stable Mac and Android release](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · [All releases](https://github.com/DenisDudyrew/wisp/releases)
+[Windows 1.5.1 release](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.1) · [Stable Mac and Android release](https://github.com/DenisDudyrew/wisp/releases/tag/v1.5.0) · [All releases](https://github.com/DenisDudyrew/wisp/releases)
 
 ## Connect for the first time
 

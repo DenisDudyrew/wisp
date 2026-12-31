@@ -4,7 +4,7 @@
 
 ## Как начать
 
-1. Выбери платформу — [macOS](INSTALL-macOS.md), [Android](../android/README.md) или [Windows 10 и 11 x64 · RC7](Windows.md).
+1. Выбери платформу — [macOS](INSTALL-macOS.md), [Android](../android/README.md) или [Windows 10 и 11 x64 · 1.5.1](Windows.md).
 2. Добавь ссылку на точку или HTTPS-подписку своего провайдера. Wisp не выдаёт доступ к серверам.
 3. Подключись в режиме «Авто». Дождись подтверждения трафика. Если нужен конкретный выход, сначала включи «Вручную», затем выбери сервер.
 
@@ -12,7 +12,7 @@
 
 - [Smart Engine 3.0](SMART-ENGINE.md) — выбор точки, проверка резерва и сравнение скорости.
 - [Схемы приложения](DIAGRAMS.md) — запуск туннеля, обновление подписок и путь трафика.
-- [Установка и обновление Windows RC7](Windows.md) · [Скачать EXE](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.1-windows-rc7/Wisp-1.5.1-Windows-x64-Setup.exe)
+- [Установка и обновление Windows 1.5.1](Windows.md) · [Скачать EXE](https://github.com/DenisDudyrew/wisp/releases/download/v1.5.1/Wisp-1.5.1-Windows-x64-Setup.exe)
 
 ## Публичные исходники
 
